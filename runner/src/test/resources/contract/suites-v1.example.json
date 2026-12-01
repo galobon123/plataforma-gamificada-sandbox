@@ -1,0 +1,21 @@
+{
+  "schema": "sandbox.runner.suites/v1",
+  "suites": [
+    {
+      "id": "basicos",
+      "classes": ["ej4.BasicTest"],
+      "timeout_seconds": 30
+    },
+    {
+      "id": "bordes",
+      "classes": ["ej4.EdgeTest"],
+      "methods": ["nullInput", "emptyList"],
+      "timeout_seconds": 60
+    },
+    {
+      "id": "todo-el-paquete",
+      "classes": ["ej4.StackTest", "ej4.QueueTest"],
+      "timeout_seconds": 45
+    }
+  ]
+}

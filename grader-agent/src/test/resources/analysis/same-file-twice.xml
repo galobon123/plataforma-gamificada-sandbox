@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pmd version="7.7.0">
+  <file name="src/Big.java">
+    <violation beginline="1" endline="120" begincolumn="1" endcolumn="2" rule="GodClass" ruleset="Design" class="Big" package="app" priority="3">a</violation>
+    <violation beginline="5" endline="9" rule="TooManyMethods" ruleset="Design" class="Big" package="app">b</violation>
+  </file>
+</pmd>

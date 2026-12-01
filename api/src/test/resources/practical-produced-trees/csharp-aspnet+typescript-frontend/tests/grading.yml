@@ -1,0 +1,20 @@
+schemaVersion: 1
+profile: dotnet10-mstest
+suites:
+  - id: students
+    name: Students
+    points: 100
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [Exercise.Hidden.StudentQueryTests]
+  - id: webts-starter
+    name: "webts starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: ["tests/hidden/webts-starter.test.ts"]
+suite_to_component:
+  students: api
+  webts-starter: webts

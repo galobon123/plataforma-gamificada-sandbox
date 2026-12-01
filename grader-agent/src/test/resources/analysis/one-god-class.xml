@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pmd version="7.7.0" timestamp="2026-10-23T10:00:00.000">
+  <file name="src/Big.java">
+    <violation beginline="1" endline="120" begincolumn="1" endcolumn="2" rule="GodClass" ruleset="Design" class="Big" package="app" priority="3">
+ The God Class rule detected Big
+    </violation>
+  </file>
+</pmd>

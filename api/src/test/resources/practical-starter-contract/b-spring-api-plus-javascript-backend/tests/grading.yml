@@ -1,0 +1,20 @@
+schemaVersion: 1
+profile: java21-spring
+suites:
+  - id: products
+    name: "Products"
+    points: 100
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [ar.edu.utn.hidden.ProductApiTest]
+  - id: javascript-backend-starter
+    name: "javascript-backend starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [hidden/javascript-backend-starter.test.js]
+suite_to_component:
+  products: api
+  javascript-backend-starter: javascript-backend

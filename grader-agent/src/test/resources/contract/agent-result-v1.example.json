@@ -1,0 +1,18 @@
+{
+  "status": "COMPLETED",
+  "compilation": { "status": "OK" },
+  "suites": [
+    { "id": "calculator", "status": "COMPLETED",
+      "discovered": [ { "class_name": "fixture.AddTest", "method_name": "adds" },
+                      { "class_name": "fixture.AddTest", "method_name": "addsEachValue" } ] },
+    { "id": "slow", "status": "TIMEOUT",
+      "discovered": [ { "class_name": "fixture.LoopTest", "method_name": "neverEnds" } ] }
+  ],
+  "tests": [
+    { "suite": "calculator", "class_name": "fixture.AddTest", "method_name": "adds",
+      "tags": ["fast"], "status": "PASSED" },
+    { "suite": "calculator", "class_name": "fixture.AddTest", "method_name": "addsEachValue",
+      "tags": [], "status": "FAILED" }
+  ],
+  "evidence": { "stdout": "Compiled 2 sources\n", "stderr": "", "truncated": false }
+}

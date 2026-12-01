@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pmd [<!ENTITY x SYSTEM "file:///etc/passwd">]>
+<pmd version="7.7.0"><file name="a"><violation beginline="1" endline="2" rule="GodClass" class="Big">&x;</violation></file></pmd>

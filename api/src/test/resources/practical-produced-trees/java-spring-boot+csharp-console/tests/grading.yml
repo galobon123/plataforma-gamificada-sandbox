@@ -1,0 +1,20 @@
+schemaVersion: 1
+profile: java21-spring
+suites:
+  - id: students
+    name: Students
+    points: 100
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [ar.edu.utn.hidden.StudentQueryTest]
+  - id: csharp-backend-starter
+    name: "csharp-backend starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: ["Exercise.Hidden.CsharpBackendStarterTests"]
+suite_to_component:
+  students: api
+  csharp-backend-starter: csharp-backend

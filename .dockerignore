@@ -1,0 +1,18 @@
+.git
+.github
+.env
+.compose/.env*
+
+# Los patrones de .dockerignore NO son recursivos: "target/classes" solo matchea
+# ./target/classes y nunca api/target/classes. Sin el prefijo **/ este archivo no
+# filtraba nada en un repo multi-módulo.
+# Docker compone desde la raíz (context: ..), por lo que este archivo se lee
+# para api, runner y grader-agent.
+
+**/target/classes
+**/target/generated-sources
+**/target/generated-test-sources
+**/target/maven-archiver
+**/target/maven-status
+**/target/surefire-reports
+**/target/test-classes

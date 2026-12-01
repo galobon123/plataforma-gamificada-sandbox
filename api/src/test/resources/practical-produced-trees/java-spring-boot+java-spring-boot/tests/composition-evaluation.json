@@ -1,0 +1,21 @@
+{
+  "composition_version" : 2,
+  "selected_components" : [ "api", "java-api" ],
+  "components" : [ {
+    "component_id" : "api",
+    "source_root" : "components/api",
+    "hidden_tests" : [ {
+      "id" : "students",
+      "task" : "test",
+      "path" : "tests/components/api/src/test/java/ar/edu/utn/hidden/StudentQueryTest.java"
+    } ]
+  }, {
+    "component_id" : "java-api",
+    "source_root" : "components/java-api",
+    "hidden_tests" : [ {
+      "id" : "starter",
+      "task" : "test",
+      "path" : "tests/components/java-api/src/test/java/ar/edu/utn/hidden/JavaApiStarterTest.java"
+    } ]
+  } ]
+}

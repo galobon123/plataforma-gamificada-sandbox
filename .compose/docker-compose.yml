@@ -1,0 +1,126 @@
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: tpi-sandbox-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sandbox_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .compose/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-sandbox_db}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sandbox_user} -d ${POSTGRES_DB:-sandbox_db}" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - sandbox-public
+      - sandbox-internal
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: tpi-sandbox-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    networks:
+      - sandbox-public
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: tpi-sandbox-kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    healthcheck:
+      test: [ "CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - sandbox-public
+      - sandbox-internal
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # API
+  api:
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
+    container_name: tpi-sandbox-api
+    depends_on:
+      db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      - SPRING_PROFILES_ACTIVE=prod
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/${POSTGRES_DB:-sandbox_db}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-sandbox_user}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .compose/.env}
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - SPRING_KAFKA_SECURITY_PROTOCOL=${SPRING_KAFKA_SECURITY_PROTOCOL:-PLAINTEXT}
+      - SPRING_KAFKA_SASL_MECHANISM=${SPRING_KAFKA_SASL_MECHANISM:-}
+      - SPRING_KAFKA_SASL_JAAS_CONFIG=${SPRING_KAFKA_SASL_JAAS_CONFIG:-}
+      # Required by the prod profile. Neutral placeholders keep the local flow booting (OIDC
+      # rejects every token, grading dispatch is disabled in practice); override them in .compose/.env.
+      - APP_URL=${APP_URL:-http://localhost:8092}
+      - OIDC_EXPECTED_REPOSITORY=${OIDC_EXPECTED_REPOSITORY:-unconfigured/unconfigured}
+      - OIDC_EXPECTED_REPOSITORY_ID=${OIDC_EXPECTED_REPOSITORY_ID:-unconfigured}
+      - OIDC_EXPECTED_REPOSITORY_OWNER_ID=${OIDC_EXPECTED_REPOSITORY_OWNER_ID:-unconfigured}
+      - OIDC_EXPECTED_JOB_WORKFLOW_REF=${OIDC_EXPECTED_JOB_WORKFLOW_REF:-unconfigured/unconfigured/.github/workflows/grade.yml@refs/heads/main}
+      - GITHUB_ACTIONS_TOKEN=${GITHUB_ACTIONS_TOKEN:-unconfigured}
+      # Max age of a queued Jenkins item before it is cancelled (app.jenkins.max-queue-age). Keep it within the
+      # job token lifetime: docs/app_doc/composition-activation-runbook.md, prerequisite 6.
+      - APP_JENKINS_MAX_QUEUE_AGE=${APP_JENKINS_MAX_QUEUE_AGE:-PT3M}
+    ports:
+      - "8092:8092"
+      - "8093:8093"
+    # Jenkins (docker-compose.jenkins.yml) is reached through the host bridge IP.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - sandbox-public
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  sandbox-public:
+  sandbox-internal:
+
+volumes:
+  postgres_data:
+

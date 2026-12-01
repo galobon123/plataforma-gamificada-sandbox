@@ -1,0 +1,61 @@
+HELP.md
+target/
+# El jar del wrapper no se versiona: mvnw lo baja de Maven Central con la url del
+# .properties de al lado, y el CI usa mvn directamente. Ver .mvn/wrapper/.
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### VS Code ###
+.vscode/
+
+# Local rules
+LOCAL_RULES.md
+
+# Local scratch files
+.atl/
+/*.diff
+/*.patch
+/*.txt
+
+# Javadoc generado (mvn javadoc:javadoc)
+docs/java_doc/
+api/docs/java_doc/
+messaging-common/docs/java_doc/
+
+# Variables locales del compose. Ver .compose/.env.example.
+.compose/.env
+
+
+# Antigravity / AI Tools
+.gga
+
+# Jenkins controller secrets (HU-5.6-T12)
+.compose/jenkins/secrets/*
+!.compose/jenkins/secrets/README.md
+.compose/jenkins/.env

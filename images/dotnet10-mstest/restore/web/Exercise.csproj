@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Exercise</AssemblyName>
+    <RootNamespace>Exercise</RootNamespace>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The EF variant of a student service needs the embedded database; it is the only data provider baked in. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.12" />
+    <!-- Document generation (AddOpenApi/MapOpenApi). Without it a student Program.cs that calls AddOpenApi does not compile. -->
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.12" />
+    <!-- UI only: serves the Swagger UI from the package. The document still comes from Microsoft.AspNetCore.OpenApi. -->
+    <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="10.3.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The runner builds with -o and starts the service from that folder, where the content root is: the Web SDK only
+         copies wwwroot on publish, so it is copied here or every static file answers 404. -->
+    <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

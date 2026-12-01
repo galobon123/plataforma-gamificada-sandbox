@@ -1,0 +1,306 @@
+asyncapi: 3.0.0
+info:
+  title: ms-sandbox Event Bus API
+  version: 3.1.0
+  description: >-
+    Especificación de eventos asíncronos publicados por ms-sandbox en el bus de eventos de la plataforma (Kafka),
+    gestionado por el Grupo de Notificaciones. El sobre CloudEvents 1.0 y el topic definidos originalmente por
+    HU-10 / T-10-01 y T-10-08 fueron reemplazados por el sobre de plataforma con seis campos base y organization_id opcional (SkillHub
+    `contratos-kafka` v3) y el topic compartido `sandbox.events` (issue #122). La 2.1.0 agregó al payload
+    `attempt_id`, `sha` y `score`, opcionales y solo presentes en el camino repo + sha (HU-7.1-T2): el evento
+    de una ejecución histórica (camino `files[]`, retirado en el issue 205) sale sin ellos y el `event_version` del sobre sigue en 1.
+    La 3.0.0 es un cambio incompatible (issue 273): `contratos-kafka` v8 exige claves JSON en `snake_case` en el
+    sobre y en el payload, así que desde esta versión el mensaje publicado usa `event_id`, `event_type`,
+    `event_version`, `execution_id`, `idempotency_key`, `student_id`, `course_id`, `profile_id`, `finished_at`
+    y `attempt_id`. No hay alias ni doble publicación: las claves camelCase dejaron de publicarse. Cambian los
+    nombres de las claves y no la semántica, por eso el valor de `event_type` y el `event_version` del sobre
+    siguen igual. La fila de outbox conserva camelCase. La 3.1.0 agrega `organization_id` opcional al sobre y
+    al payload, y conserva `organization_id`, `traceparent` y `X-Request-Id` como headers Kafka cuando existen;
+    `event_version` se mantiene en 1.
+servers:
+  platformKafka:
+    host: localhost:9092
+    protocol: kafka
+    description: Cluster Kafka de la plataforma gamificada
+
+channels:
+  executionCompletedChannel:
+    address: sandbox.events
+    messages:
+      executionCompletedMessage:
+        $ref: '#/components/messages/ExecutionCompletedMessage'
+    description: >-
+      Topic compartido de eventos de la plataforma (issue #122) que recibe las notificaciones de ejecuciones
+      concluidas en un estado terminal.
+
+operations:
+  publishExecutionCompleted:
+    action: send
+    channel:
+      $ref: '#/channels/executionCompletedChannel'
+    summary: Publicar notificación de ejecución finalizada
+    description: >-
+      Publica un evento ExecutionCompleted en el sobre de plataforma con seis campos base y organization_id opcional (issue #122) cuando una
+      ejecución alcanza un estado terminal. La clave del mensaje Kafka es obligatoriamente el `execution_id`
+      (CA1). El evento transporta únicamente el estado y metadatos básicos, omitiendo la salida cruda y los
+      reportes (CA2).
+    messages:
+      - $ref: '#/channels/executionCompletedChannel/messages/executionCompletedMessage'
+
+components:
+  messages:
+    ExecutionCompletedMessage:
+      name: ExecutionCompleted
+      title: Evento de Ejecución Finalizada
+      summary: Notifica que una ejecución alcanzó un estado terminal (COMPLETED, TIMEOUT, MEMORY_LIMIT o INTERNAL_ERROR).
+      contentType: application/json
+      headers:
+        type: object
+        properties:
+          organization_id:
+            type: string
+            format: uuid
+            description: Organización persistida de la ejecución.
+          traceparent:
+            type: string
+            description: W3C trace context recibido al crear la ejecución, cuando estaba presente.
+          X-Request-Id:
+            type: string
+            description: Request correlation identifier received at creation, when present.
+      bindings:
+        kafka:
+          key:
+            type: string
+            description: Clave del mensaje en Kafka, correspondiente al execution_id para garantizar particionado determinístico.
+      payload:
+        $ref: '#/components/schemas/ExecutionCompletedPlatformEnvelope'
+      examples:
+        - name: caminoFiles
+          summary: Ejecución histórica del camino files[] retirado (mismos datos que la 2.0.0, ahora con claves `snake_case`).
+          payload:
+            event_id: 7d2c5e1a-9b3f-4c8d-a1e2-3f4b5c6d7e8f
+            event_type: EXECUTION_COMPLETED
+            event_version: 1
+            timestamp: '2026-10-06T18:00:01Z'
+            producer: tema-06-sandbox-service
+            payload:
+              execution_id: 550e8400-e29b-41d4-a716-446655440000
+              idempotency_key: submission-123:1
+              student_id: student-42
+              course_id: course-101
+              status: COMPLETED
+              profile_id: java21-junit
+              finished_at: '2026-10-06T18:00:00Z'
+        - name: caminoRepoSha
+          summary: Camino repo + sha con puntaje.
+          headers:
+            organization_id: 11111111-1111-4111-8111-111111111111
+            traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+            X-Request-Id: request-42
+          payload:
+            event_id: 7d2c5e1a-9b3f-4c8d-a1e2-3f4b5c6d7e8f
+            event_type: EXECUTION_COMPLETED
+            event_version: 1
+            timestamp: '2026-10-06T18:00:01Z'
+            producer: tema-06-sandbox-service
+            organization_id: 11111111-1111-4111-8111-111111111111
+            payload:
+              execution_id: 550e8400-e29b-41d4-a716-446655440000
+              idempotency_key: submission-123:1
+              student_id: student-42
+              course_id: course-101
+              run_number: 0
+              outcome: GRADED
+              organization_id: 11111111-1111-4111-8111-111111111111
+              status: COMPLETED
+              profile_id: java21-junit
+              finished_at: '2026-10-06T18:00:00Z'
+              attempt_id: attempt-7
+              sha: 3f9a1c2e4b5d6f708192a3b4c5d6e7f809102132
+              runner_image_digest: ghcr.io/lautarogperez/ms-sandbox-java21-runner@sha256:ebc3624fd58a40d7fb4a5d7b3f41eedd8cf4017e11ea2a5ec959efda2f93442d
+              tool_version: 1.2.2
+              executor_kind: GITHUB_ACTIONS
+              score:
+                earned: 87.50
+                max: 100
+        - name: caminoRepoShaFallaDeInfra
+          summary: Camino repo + sha con falla de infraestructura, sin puntaje.
+          payload:
+            event_id: 7d2c5e1a-9b3f-4c8d-a1e2-3f4b5c6d7e8f
+            event_type: EXECUTION_COMPLETED
+            event_version: 1
+            timestamp: '2026-10-06T18:00:01Z'
+            producer: tema-06-sandbox-service
+            payload:
+              execution_id: 550e8400-e29b-41d4-a716-446655440000
+              idempotency_key: submission-123:1
+              student_id: student-42
+              course_id: course-101
+              status: INTERNAL_ERROR
+              profile_id: java21-junit
+              finished_at: '2026-10-06T18:00:00Z'
+              attempt_id: attempt-7
+              sha: 3f9a1c2e4b5d6f708192a3b4c5d6e7f809102132
+
+  schemas:
+    ExecutionCompletedPlatformEnvelope:
+      type: object
+      description: >-
+        Sobre de plataforma con seis campos base y organization_id opcional para el evento de finalización
+        de ejecución. Reemplaza el sobre CloudEvents 1.0 solo en el mensaje efectivamente enviado a Kafka;
+        la fila interna de outbox sigue almacenando el evento en formato CloudEvents (camelCase).
+      required:
+        - event_id
+        - event_type
+        - event_version
+        - timestamp
+        - producer
+        - payload
+      properties:
+        event_id:
+          type: string
+          description: >-
+            Identificador del evento origen (UUID v4). Coincide con el `id` almacenado en la fila de outbox,
+            de modo que un reintento de publicación de la misma fila conserva el mismo event_id.
+        event_type:
+          type: string
+          const: "EXECUTION_COMPLETED"
+          description: Tipo canónico del evento de plataforma.
+        event_version:
+          type: integer
+          const: 1
+          description: Versión del esquema del sobre.
+        timestamp:
+          type: string
+          format: date-time
+          description: Marca temporal UTC de emisión del evento en formato ISO-8601 / RFC 3339 (sufijo Z).
+        producer:
+          type: string
+          description: Identificador del servicio productor (`app.kafka.producer-id`).
+          example: "tema-06-sandbox-service"
+        organization_id:
+          type: string
+          format: uuid
+          description: Organización persistida de la ejecución; ausente solo en mensajes legacy sin contexto.
+        payload:
+          $ref: '#/components/schemas/ExecutionCompletedData'
+
+    ExecutionCompletedData:
+      type: object
+      description: Carga útil (payload) del evento. Informa el estado y correlación, sin salida cruda ni reportes pesados (CA2). Permite extensión hacia adelante.
+      required:
+        - execution_id
+        - idempotency_key
+        - student_id
+        - course_id
+        - status
+      properties:
+        execution_id:
+          type: string
+          description: Identificador único de la ejecución en ms-sandbox (UUID canónico).
+        idempotency_key:
+          type: string
+          description: Clave de idempotencia del envío original (header Idempotency-Key).
+        student_id:
+          type: string
+          description: Identificador del alumno que realizó la entrega.
+        course_id:
+          type: string
+          description: Identificador del curso asociado a la entrega.
+        organization_id:
+          type: string
+          format: uuid
+          description: Organización persistida de la ejecución; ausente solo en mensajes legacy sin contexto.
+        status:
+          $ref: '#/components/schemas/TerminalExecutionStatus'
+        profile_id:
+          $ref: '#/components/schemas/ProfileId'
+        finished_at:
+          type: string
+          format: date-time
+          description: Marca temporal UTC (ISO-8601) de conclusión de la ejecución.
+        attempt_id:
+          type: string
+          minLength: 1
+          description: >-
+            Intento de G05 al que corresponde la corrección. Solo en el camino repo + sha (HU-7.1-T2); viaja junto con sha.
+        sha:
+          type: string
+          pattern: '^[0-9a-f]{40}$'
+          description: >-
+            Commit corregido del código del alumno (no el de los tests): 40 hexadecimales en minúscula. Solo en el camino repo + sha; viaja junto con attempt_id.
+        score:
+          $ref: '#/components/schemas/ExecutionScore'
+        runner_image_digest:
+          type: string
+          pattern: '^.+@sha256:[0-9a-f]{64}$'
+          description: >-
+            Imagen del runner utilizada para ejecutar la corrección, pineada por digest sha256 (Issue #396). Permite trazabilidad histórica del entorno de ejecución exacto.
+        tool_version:
+          type: string
+          minLength: 1
+          description: >-
+            Versión de la herramienta (imagen del runner) con la que se corrigió, congelada al aceptar la evaluación (HU-12.3-T2, D66). Opcional y aditivo, sin cambio de event_version: ausente en corridas aceptadas antes de registrarse. Complementa a runner_image_digest; el evento nunca lleva los límites ni otros datos internos del catálogo.
+        executor_kind:
+          type: string
+          enum:
+            - GITHUB_ACTIONS
+            - JENKINS
+            - LOCAL_DOCKER
+          description: >-
+            Tipo de ejecutor de CI/CD que procesó el job (Issue #396).
+        failure_cause:
+          type: string
+          description: >-
+            Causa específica de la falla técnica cuando status es INTERNAL_ERROR (HU-12.1-T2).
+        run_number:
+          type: integer
+          minimum: 0
+          description: >-
+            Corrida que cerró: 0 la original, N la N-ésima re-corrida. Una re-corrida lleva el mismo execution_id y un run_number mayor; el consumidor deduplica por execution_id + run_number (HU-12.2-T3, D57).
+        outcome:
+          type: string
+          enum:
+            - GRADED
+            - NOT_APPLICABLE
+            - ERROR
+          description: >-
+            Desenlace de la evaluación (HU-12.2-T3, D51): GRADED cuando hay score, ERROR cuando status es INTERNAL_ERROR. Se omite cuando la corrida no tiene puntaje y no falló. NOT_APPLICABLE está reservado y todavía no se emite.
+      dependencies:
+        attempt_id: [sha]
+        sha: [attempt_id]
+        score: [attempt_id, sha]
+
+    ExecutionScore:
+      type: object
+      description: >-
+        Puntaje de los tests del Sandbox. Solo en el camino repo + sha, y puede faltar aunque vengan attempt_id y sha: una falla de infraestructura no tiene puntaje (nunca es nota cero). Es la nota de los tests, no necesariamente la final. Hasta 2 decimales; earned nunca supera max.
+      required:
+        - earned
+        - max
+      properties:
+        earned:
+          type: number
+          minimum: 0
+          description: Puntos obtenidos, entre 0 y max.
+        max:
+          type: number
+          exclusiveMinimum: 0
+          description: Puntos posibles.
+
+    TerminalExecutionStatus:
+      type: string
+      description: Estados terminales válidos de una ejecución en el sandbox.
+      enum:
+        - COMPLETED
+        - TIMEOUT
+        - MEMORY_LIMIT
+        - INTERNAL_ERROR
+
+    ProfileId:
+      type: string
+      description: >-
+        Identificador del perfil de ejecución configurado (informativo, no normativo;
+        los valores provienen del catálogo dinámico de perfiles, validado por
+        CHECK id ~ '^[a-z0-9][a-z0-9-]*$' en V21).
+      pattern: "^[a-z0-9][a-z0-9-]*$"

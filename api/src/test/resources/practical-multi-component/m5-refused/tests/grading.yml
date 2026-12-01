@@ -1,0 +1,44 @@
+schemaVersion: 1
+profile: java21-spring
+suites:
+  - id: students
+    name: Students
+    points: 100
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [ar.edu.utn.hidden.StudentQueryTest]
+  - id: csharp-api-starter
+    name: "csharp-api starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: ["Exercise.Hidden.CsharpApiStarterTests"]
+  - id: java-backend-starter
+    name: "java-backend starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: ["ar.edu.utn.hidden.JavaBackendStarterTest"]
+  - id: js-console-starter
+    name: "js-console starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: ["hidden/js-console-starter.test.js"]
+  - id: web-starter
+    name: "web starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: ["tests/hidden/web-starter.test.js"]
+suite_to_component:
+  students: api
+  csharp-api-starter: csharp-api
+  java-backend-starter: java-backend
+  js-console-starter: js-console
+  web-starter: web

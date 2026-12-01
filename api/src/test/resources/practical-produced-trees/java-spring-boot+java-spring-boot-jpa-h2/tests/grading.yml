@@ -1,0 +1,20 @@
+schemaVersion: 1
+profile: java21-spring
+suites:
+  - id: students
+    name: Students
+    points: 100
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [ar.edu.utn.hidden.StudentQueryTest]
+  - id: java-jpa-starter
+    name: "java-jpa starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: ["ar.edu.utn.hidden.JavaJpaStarterTest"]
+suite_to_component:
+  students: api
+  java-jpa-starter: java-jpa

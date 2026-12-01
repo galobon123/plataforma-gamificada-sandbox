@@ -1,0 +1,16 @@
+*
+!common/supervisor.sh
+!node22-vitest/libs/package.json
+!node22-vitest/libs/package-lock.json
+!node22-vitest/libs/vitest.config.mjs
+!node22-vitest/libs/oom-reporter.mjs
+!node22-vitest/libs/oom-guard.mjs
+!dotnet10-mstest/NuGet.Config
+!dotnet10-mstest/restore/global.json
+!dotnet10-mstest/restore/NuGet.Config
+!dotnet10-mstest/restore/src/Exercise/Exercise.csproj
+!dotnet10-mstest/restore/src/Exercise/packages.lock.json
+!dotnet10-mstest/restore/tests/hidden/HiddenTests.csproj
+!dotnet10-mstest/restore/tests/hidden/packages.lock.json
+!dotnet10-mstest/restore/web/Exercise.csproj
+!dotnet10-mstest/restore/web/packages.lock.json

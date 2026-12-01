@@ -1,0 +1,22 @@
+schemaVersion: 1
+profile: java21-junit
+limits:
+  timeoutSec: 20
+  memoryMb: 512
+suites:
+  - id: whole-class
+    name: "Clase completa"
+    points: 50
+    scoring: proportional
+    select:
+      classes:
+        - ar.edu.utn.dijkstra.BasicDijkstraTest
+  - id: one-method
+    name: "Un método de la misma clase"
+    points: 50
+    scoring: proportional
+    select:
+      classes:
+        - ar.edu.utn.dijkstra.BasicDijkstraTest
+      methods:
+        - testCaminoDirectoDosNodos

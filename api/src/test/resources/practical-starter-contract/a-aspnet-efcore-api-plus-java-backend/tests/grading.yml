@@ -1,0 +1,20 @@
+schemaVersion: 1
+profile: dotnet10-mstest
+suites:
+  - id: students
+    name: "Students"
+    points: 100
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [Exercise.Hidden.StudentQueryTests]
+  - id: java-backend-starter
+    name: "java-backend starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [ar.edu.utn.hidden.JavaBackendStarterTest]
+suite_to_component:
+  students: api
+  java-backend-starter: java-backend

@@ -1,0 +1,4103 @@
+openapi: 3.1.0
+info:
+  title: ms-sandbox MVP API
+  version: 0.3.0
+  description: >-
+    Normative annex of 06-api.md. HTTP contract of the MVP. The x-tbd extensions flag details that
+    the user stories and tasks do not fix yet; they must not be implemented by inference.
+    Asynchronous event contracts published to the platform Kafka event bus are documented under
+    components/schemas/ExecutionCompletedPlatformEnvelope and in doc-sandbox/arquitectura/events.asyncapi.yaml
+    (six required platform envelope fields plus optional organization_id, SkillHub contratos-kafka v3, issue #122; supersedes the CloudEvents 1.0
+    envelope from T-10-01).
+paths:
+  /api/sandbox/executions:
+    get:
+      summary: Listar las ejecuciones normales de un intento
+      operationId: listExecutions
+      description: >-
+        Mismo rol MS y scope sandbox.executions.use que el GET por ID. Excluye dry-runs y
+        ejecuciones históricas. Orden estable por created_at DESC, job_id DESC; el ID interno
+        no se expone. Paginación por offset, con contenido y conteo consistentes en cada petición;
+        entre peticiones las altas pueden desplazar las páginas.
+      parameters:
+        - name: attempt_id
+          in: query
+          required: true
+          description: Identificador exacto del intento; no puede estar vacío ni ser solo espacios.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+            pattern: '\S'
+        - name: page
+          in: query
+          description: Página desde cero.
+          schema:
+            type: integer
+            format: int32
+            minimum: 0
+            maximum: 2147483647
+            default: 0
+        - name: size
+          in: query
+          description: Cantidad máxima de resúmenes por página.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: >-
+            Página de resúmenes. Un intento inexistente o con solo dry-runs devuelve lista vacía
+            y totales cero. Una página fuera de rango conserva los totales con items vacío.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionPage'
+        '400':
+          description: >-
+            VALIDATION_ERROR; errors contiene VALIDATION_REQUIRED para attempt_id ausente,
+            VALIDATION_INVALID_FORMAT para enteros no convertibles o las violaciones de límites.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Identidad ausente (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Falta rol MS o scope sandbox.executions.use (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      summary: Solicitar una ejecución asíncrona de un repo + sha
+      description: >-
+        Única forma de pedir una ejecución: el código del alumno y los tests privados se indican
+        por repo + sha (HU-1.1) y la ejecución se corrige en el camino de `grading_job`. La forma
+        anterior con `files[]` está retirada (issue 205): la clave `files` es una clave
+        desconocida y se rechaza con 400 `BAD_REQUEST`.
+      operationId: createExecution
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: >-
+            Clave natural con forma `submissionId:attemptNumber`. Es obligatoria salvo que el cuerpo
+            traiga `evaluation_ref`: en ese caso, sin el header, el Sandbox usa `evaluation_ref`
+            como clave (D49).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateExecutionRequest'
+            example:
+              profile_id: java21-junit
+              student_id: s-123
+              course_id: c-45
+              attempt_id: att-1
+              source:
+                repo: tpi-org/alumno-123-ej4
+                sha: 3f9a1c2e4b5d6f708192a3b4c5d6e7f809102132
+              tests:
+                repo: tpi-org/private-tests
+                sha: 8b7d1a2e3f4c5b6a7988976655443322110ffeed
+                path: challenges/ej4
+      responses:
+        '202':
+          description: Ejecución aceptada o reintento idempotente de una ejecución ya aceptada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionAccepted'
+        '400':
+          description: >-
+            `VALIDATION_ERROR`: falta un campo obligatorio, un repo, un sha o un path no cumple su
+            formato, `evaluation_ref` pasa los 100 caracteres o tiene un carácter fuera de
+            `A-Z a-z 0-9 . _ : -`, o el header `Idempotency-Key` pasa los 100 caracteres (el tope del mismo
+            `varchar(100)` del esquema); `errors[]` dice qué campo. `BAD_REQUEST`: el cuerpo no se
+            puede leer, por JSON mal formado o por una clave desconocida (el esquema declara
+            `additionalProperties: false`; la clave retirada `files` y cualquier clave camelCase
+            antigua caen acá).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin rol ni scope de servicio autorizado (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >-
+            SANDBOX_IDEMPOTENCY_CONFLICT. La clave de idempotencia ya existe con contenido distinto, o el
+            par `(attempt_id, source.sha)` ya está registrado por otro alumno o con otro contenido; con
+            `evaluation_ref`, lo mismo vale para la terna `(attempt_id, source.sha, evaluation_ref)`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >-
+            Faltan a la vez el header `Idempotency-Key` y `evaluation_ref` (SANDBOX_MISSING_IDEMPOTENCY_KEY) o el `profile_id` no pertenece
+            al catálogo (SANDBOX_UNSUPPORTED_LANGUAGE).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: >-
+            Tope de entregas simultáneas en vuelo del alumno alcanzado (SANDBOX_STUDENT_LIMIT_EXCEEDED:
+            pares `(attempt_id, source.sha)` con jobs PENDING, DISPATCHED o RUNNING y no dry-run) o
+            profundidad máxima de cola alcanzada (SANDBOX_QUEUE_FULL). Los dos topes se aplican sobre el
+            camino repo + sha (HU-1.1-T3, HU-12.1-T3).
+          headers:
+            Retry-After:
+              description: >-
+                Espera sugerida en segundos (RFC 9110 delay-seconds): valor fijo configurable para
+                SANDBOX_QUEUE_FULL (`app.execution.queue-full-retry-after-seconds`, default 30) y para
+                SANDBOX_STUDENT_LIMIT_EXCEEDED (`app.execution.student-limit-retry-after-seconds`, default 60).
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/executions/{id}:
+    get:
+      summary: Consultar estado y salida cruda
+      operationId: getExecution
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: >-
+            Estado actual; el resultado solo aparece en estados terminales. En el flujo con
+            notificación asíncrona (HU-10), T05 consulta este endpoint tras recibir el evento
+            ExecutionCompleted para recuperar la salida cruda y los reportes completos (Claim-Check pattern).
+            En el camino repo + sha (HU-7.1-T4) no hay result: con el resultado aceptado responde score,
+            suites y tests (06-api.md §2.2).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Execution'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin rol ni scope de servicio autorizado (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: La ejecución no existe.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: >-
+            Error interno genérico. Ocurre, entre otras causas, si la columna `reports`
+            está corrupta. En ese caso la API loguea exactamente un error
+            `reports_column_corrupt executionId=... length=...` (nunca el contenido).
+            Se repara por una persona con acceso a la base (revisa los datos de la ejecución histórica y pisa el valor).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/executions/dry-run:
+    post:
+      summary: Probar un grading.yml borrador contra la solución modelo
+      description: >-
+        Prueba con la solución modelo (dry-run, HU-9.2-T3, 06-api.md §2.9). Corre el borrador
+        `grading_config` sobre el código de `source` y los tests de `tests`, sin crear una entrega:
+        no deja fila en `executions`, no escribe en el outbox ni publica `ExecutionCompleted`, no se
+        ve en `GET /executions/{id}` y no cuenta para el tope por alumno ni para la profundidad de
+        cola. El coordinador despacha con el borrador, no con el `grading.yml` del repo de tests.
+        Autorización: exige rol docente; el rol de `X-User-Roles` tiene que estar en
+        `app.security.roles.teacher` (por defecto `PROFESSOR`). Un servicio (`MS`) o un alumno no es
+        docente. El `X-User-Id` se guarda como `requested_by`. No lleva `Idempotency-Key`: cada
+        `POST` crea un dry-run nuevo. Un rechazo no crea ningún job.
+      operationId: createDryRun
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DryRunRequest'
+            example:
+              grading_config: |
+                schemaVersion: 1
+                profile: java21-junit
+                suites:
+                  - id: basicos
+                    name: "Casos basicos"
+                    points: 100
+                    select: { classes: ["ej4.BasicTest"] }
+                    scoring: proportional
+              source:
+                repo: docente/solucion
+                sha: 3f9a1c2e4b5d6f708192a3b4c5d6e7f809102132
+              tests:
+                repo: docente/tests
+                sha: 3f9a1c2e4b5d6f708192a3b4c5d6e7f809102132
+                path: challenges/ej1
+      responses:
+        '202':
+          description: Dry-run aceptado; el job queda PENDING hasta que el coordinador lo despacha.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DryRunAccepted'
+              example:
+                dry_run_id: 0258d373-15e1-46a5-b3a2-62d766bdd3f0
+                status: QUEUED
+                config_sha256: 9d5b182a30a394aaaf75dcd0a31165a06235ada274e9eeadeaf4b538bc9ec874
+        '400':
+          description: >-
+            `BAD_REQUEST`: el cuerpo no se puede leer o trae una clave desconocida (`student_id`,
+            `course_id`, `attempt_id`, `profile_id` o claves camelCase). `VALIDATION_ERROR`: falta un
+            campo o no cumple su formato, `grading_config` pasa los 262144 bytes en UTF-8
+            (`params.field = grading_config`, `params.max_bytes = 262144` y
+            `errors[].code = VALIDATION_TOO_LONG` con `max` y `max_bytes`) o el `X-User-Id` pasa los 100
+            caracteres (`params.field = requested_by`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                oversizedDraft:
+                  summary: Borrador que supera 256 KiB en UTF-8
+                  value:
+                    type: https://tpi.utn.frc/errors/validation-error
+                    title: VALIDATION_ERROR
+                    status: 400
+                    detail: grading_config takes 262146 bytes in UTF-8 and the maximum is 262144
+                    instance: /api/sandbox/executions/dry-run
+                    code: VALIDATION_ERROR
+                    params:
+                      field: grading_config
+                      max_bytes: 262144
+                    errors:
+                      - field: grading_config
+                        code: VALIDATION_TOO_LONG
+                        params:
+                          max: 262144
+                          max_bytes: 262144
+                    timestamp: '2026-10-21T12:00:00Z'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: La identidad no tiene rol docente; incluye alumnos y servicios (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >-
+            El perfil del borrador no está en el catálogo (SANDBOX_UNSUPPORTED_LANGUAGE) o el borrador
+            no pasa la validación del despacho (SANDBOX_INVALID_GRADING_CONFIG; los `points` son pesos
+            relativos y no necesitan sumar 100). `detail` es la primera violación; `params.field` y
+            `params.suite_id` dicen dónde, cuando se sabe.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://tpi.utn.frc/errors/sandbox-invalid-grading-config
+                title: SANDBOX_INVALID_GRADING_CONFIG
+                status: 422
+                detail: campo 'suites' es obligatorio y debe contener al menos una suite
+                instance: /api/sandbox/executions/dry-run
+                code: SANDBOX_INVALID_GRADING_CONFIG
+                params:
+                  field: suites
+                errors: []
+                timestamp: '2026-10-17T20:50:03Z'
+        '429':
+          description: >-
+            Límite de dry-runs alcanzado para el desafío identificado por la tupla `(tests_repo, tests_path)` (HU-9.4).
+            El rechazo incluye la cabecera `Retry-After` con el tiempo de espera mínimo seguro expresado en segundos enteros
+            (redondeado hacia arriba, mínimo 1 segundo). El cuerpo `application/problem+json` detalla si el bloqueo se debe al
+            tope por ventana (`SANDBOX_DRY_RUN_RATE_LIMITED`) o a un dry-run concurrentemente en curso (`SANDBOX_DRY_RUN_IN_PROGRESS`).
+          headers:
+            Retry-After:
+              description: Cantidad de segundos enteros que el cliente debe esperar antes de reintentar la prueba.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                dryRunRateLimited:
+                  summary: Tope de pruebas por ventana alcanzado
+                  value:
+                    type: https://tpi.utn.frc/errors/sandbox-dry-run-rate-limited
+                    title: SANDBOX_DRY_RUN_RATE_LIMITED
+                    status: 429
+                    detail: Hourly dry-run limit reached; try again later.
+                    instance: /api/sandbox/executions/dry-run
+                    code: SANDBOX_DRY_RUN_RATE_LIMITED
+                    params:
+                      retryAfterSeconds: 3600
+                    errors: []
+                    timestamp: '2026-10-17T19:00:00Z'
+                dryRunInProgress:
+                  summary: Prueba de dry-run ya en curso para el mismo desafío
+                  value:
+                    type: https://tpi.utn.frc/errors/sandbox-dry-run-in-progress
+                    title: SANDBOX_DRY_RUN_IN_PROGRESS
+                    status: 429
+                    detail: A dry-run is already in progress; try again later.
+                    instance: /api/sandbox/executions/dry-run
+                    code: SANDBOX_DRY_RUN_IN_PROGRESS
+                    params:
+                      retryAfterSeconds: 30
+                    errors: []
+                    timestamp: '2026-10-17T19:00:00Z'
+  /api/sandbox/executions/dry-run/{dry_run_id}:
+    get:
+      summary: Consultar el estado y el resultado de un dry-run
+      description: >-
+        HU-9.2-T6, 06-api.md §2.9. El estado se traduce con la misma tabla que `GET /executions/{id}`
+        (06-api.md §2.2). Con el job COMPLETED viene `score`; con el estado público COMPLETED vienen
+        además `compilation`, `suites[]` (con el puntaje de cada suite) y `tests[]`. Los campos que no
+        aplican se omiten. Nunca viajan stdout, stderr, la evidencia, el job_id ni mensajes de
+        aserción. El Sandbox no aprueba el borrador: "100/100" es `status` COMPLETED con
+        `score.earned` igual a `score.max`, y lo evalúa el formulario (HU-9.3). Autorización:
+        rol docente (únicamente el autor que solicitó el dry-run) o administrador del sistema (Fix #415).
+      operationId: getDryRun
+      parameters:
+        - name: dry_run_id
+          in: path
+          required: true
+          description: El `dry_run_id` que devolvió `createDryRun`.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Estado actual del dry-run.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DryRun'
+              example:
+                dry_run_id: 225a0e77-d445-47c0-8ef7-7a616e872e53
+                status: COMPLETED
+                config_sha256: 9d5b182a30a394aaaf75dcd0a31165a06235ada274e9eeadeaf4b538bc9ec874
+                created_at: '2026-10-17T20:50:03Z'
+                completed_at: '2026-10-16T14:04:02Z'
+                score:
+                  earned: 70.00
+                  max: 100.00
+                compilation:
+                  status: OK
+                suites:
+                  - id: base-tests
+                    status: COMPLETED
+                    score:
+                      earned: 30.00
+                      max: 30.00
+                    passed_tests: 2
+                    total_tests: 2
+                  - id: complex-graphs
+                    status: COMPLETED
+                    score:
+                      earned: 40.00
+                      max: 40.00
+                    passed_tests: 2
+                    total_tests: 2
+                  - id: stress-suite
+                    status: COMPLETED
+                    score:
+                      earned: 0.00
+                      max: 30.00
+                    passed_tests: 0
+                    total_tests: 3
+                tests:
+                  - suite: base-tests
+                    class_name: ar.edu.utn.dijkstra.BasicDijkstraTest
+                    method_name: a
+                    tags: []
+                    status: PASSED
+                  - suite: base-tests
+                    class_name: ar.edu.utn.dijkstra.BasicDijkstraTest
+                    method_name: b
+                    tags: []
+                    status: PASSED
+                  - suite: complex-graphs
+                    class_name: ar.edu.utn.dijkstra.ComplexGraphTest
+                    method_name: a
+                    tags: []
+                    status: PASSED
+                  - suite: complex-graphs
+                    class_name: ar.edu.utn.dijkstra.ComplexGraphTest
+                    method_name: b
+                    tags: []
+                    status: PASSED
+                  - suite: stress-suite
+                    class_name: ar.edu.utn.dijkstra.StressPerformanceTest
+                    method_name: a
+                    tags: []
+                    status: FAILED
+                  - suite: stress-suite
+                    class_name: ar.edu.utn.dijkstra.StressPerformanceTest
+                    method_name: b
+                    tags: []
+                    status: FAILED
+                  - suite: stress-suite
+                    class_name: ar.edu.utn.dijkstra.StressPerformanceTest
+                    method_name: c
+                    tags: []
+                    status: FAILED
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: La identidad no tiene rol docente ni administrador; incluye alumnos y servicios (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: >-
+            SANDBOX_DRY_RUN_NOT_FOUND. El id no es un UUID, no existe, es de una entrega real o
+            pertenece a otro docente (cuando el llamador no es administrador); responden igual
+            para evitar enumeración de identificadores. `params.dryRunId` repite el id tal cual llegó.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://tpi.utn.frc/errors/sandbox-dry-run-not-found
+                title: SANDBOX_DRY_RUN_NOT_FOUND
+                status: 404
+                detail: No dry run exists with that identifier.
+                instance: /api/sandbox/executions/dry-run/cdd5edc8-d0c8-4d3d-9c7d-628c06116d3f
+                code: SANDBOX_DRY_RUN_NOT_FOUND
+                params:
+                  dryRunId: cdd5edc8-d0c8-4d3d-9c7d-628c06116d3f
+                errors: []
+                timestamp: '2026-10-17T20:50:03Z'
+  /api/sandbox/grading/config/validate:
+    post:
+      summary: Validar un grading.yml borrador en seco
+      description: >-
+        Validación de la configuración de corrección (HU-8.3-T2 y T3, 06-api.md §2.10). Corre el tope de
+        tamaño, GradingYamlParser y GradingConfigValidator, el mismo camino que el despacho: lo que pasa
+        acá pasa el despacho. Responde en el mismo request; no escribe en la base ni en el outbox, no
+        despacha y no tiene límite de uso. Un rechazo es un 422 con todos los errores del borrador en
+        `errors[]` (hasta 50) y el total en `params.errorCount`. Acceso (HU-9.3-T1): un usuario con rol
+        docente (`app.security.roles.teacher`, por defecto `PROFESSOR`) o un servicio con rol `MS` y el
+        scope existente `sandbox.executions.use`, sin `X-User-Id` (los scopes `ROLE_*` en servicios se descartan, issue #299).
+        Con este acceso G05 puede volver a validar al publicar, porque el 200 que vio el front no es
+        garantía; el despacho valida otra vez cada job, pero recién en la primera entrega. Las dos formas
+        dan el mismo status, `code` y `errors[]`. Matriz completa en 06-api.md §2.10.
+      operationId: validateGradingConfig
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateGradingConfigRequest'
+            example:
+              grading_config: |
+                schemaVersion: 1
+                profile: java21-junit
+                limits:
+                  timeoutSec: 60
+                  memoryMb: 512
+                suites:
+                  - id: basicos
+                    name: "Casos basicos"
+                    points: 40
+                    select: { classes: ["ar.edu.utn.dijkstra.BasicDijkstraTest"] }
+                    scoring: proportional
+                  - id: bordes
+                    name: "Casos borde"
+                    points: 60
+                    select: { classes: ["ar.edu.utn.dijkstra.EdgeCasesTest"] }
+                    scoring: all_or_nothing
+      responses:
+        '200':
+          description: El despacho aceptaría el borrador. `warnings` lista las claves aceptadas que no se usan.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidateGradingConfigResponse'
+              examples:
+                valid:
+                  summary: Borrador válido
+                  value:
+                    valid: true
+                    warnings: []
+                withImage:
+                  summary: Borrador válido con la clave image, que se ignora (HU-8.1-T5)
+                  value:
+                    valid: true
+                    warnings:
+                      - field: image
+                        code: DEPRECATED_IGNORED
+        '400':
+          description: >-
+            `BAD_REQUEST`: el cuerpo no se puede leer o trae una clave desconocida. `VALIDATION_ERROR`:
+            `grading_config` falta o está en blanco (`VALIDATION_REQUIRED`) o pasa los 262144 caracteres
+            (`VALIDATION_TOO_LONG` con `max`). Si cabe en caracteres pero supera los 262144 bytes en UTF-8,
+            también responde `400 VALIDATION_ERROR`: `params.field = grading_config`,
+            `params.max_bytes = 262144` y un error `VALIDATION_TOO_LONG` con `max` y `max_bytes`.
+            El límite de bytes es el mismo que en POST /executions/dry-run.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                requiredField:
+                  summary: Campo obligatorio ausente o vacío
+                  value:
+                    type: https://tpi.utn.frc/errors/validation-error
+                    title: VALIDATION_ERROR
+                    status: 400
+                    detail: The request has invalid values; see errors.
+                    instance: /api/sandbox/grading/config/validate
+                    code: VALIDATION_ERROR
+                    params: {}
+                    errors:
+                      - field: grading_config
+                        code: VALIDATION_REQUIRED
+                        params: {}
+                    timestamp: '2026-10-17T23:28:08Z'
+                oversizedDraft:
+                  summary: Borrador que supera 256 KiB en UTF-8
+                  value:
+                    type: https://tpi.utn.frc/errors/validation-error
+                    title: VALIDATION_ERROR
+                    status: 400
+                    detail: grading_config takes 262146 bytes in UTF-8 and the maximum is 262144
+                    instance: /api/sandbox/grading/config/validate
+                    code: VALIDATION_ERROR
+                    params:
+                      field: grading_config
+                      max_bytes: 262144
+                    errors:
+                      - field: grading_config
+                        code: VALIDATION_TOO_LONG
+                        params:
+                          max: 262144
+                          max_bytes: 262144
+                    timestamp: '2026-10-21T12:00:00Z'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: La identidad no es docente ni un servicio con el scope; incluye alumnos (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >-
+            El despacho rechazaría el borrador (SANDBOX_INVALID_GRADING_CONFIG). `detail` es fijo y no
+            repite valores del YAML. `errors[]` trae hasta 50 errores, cada uno con `field` (la ruta en el
+            YAML, por ejemplo `suites[1].points`), un `code` VALIDATION_* y `params.rule`; `params.errorCount`
+            es el total. El exceso de tamaño del borrador en bytes UTF-8 se rechaza antes con 400
+            VALIDATION_ERROR, tanto aquí como en POST /executions/dry-run.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                threeErrors:
+                  summary: Tres errores en suites distintas
+                  value:
+                    type: https://tpi.utn.frc/errors/sandbox-invalid-grading-config
+                    title: SANDBOX_INVALID_GRADING_CONFIG
+                    status: 422
+                    detail: The grading configuration has errors.
+                    instance: /api/sandbox/grading/config/validate
+                    code: SANDBOX_INVALID_GRADING_CONFIG
+                    params:
+                      errorCount: 3
+                    errors:
+                      - field: suites[0].scoring
+                        code: VALIDATION_INVALID_VALUE
+                        params:
+                          rule: UNKNOWN_SCORING
+                          allowed: [proportional, all_or_nothing]
+                      - field: suites[1].points
+                        code: VALIDATION_INVALID_VALUE
+                        params:
+                          rule: NON_POSITIVE
+                          min: 1
+                      - field: suites[2].id
+                        code: VALIDATION_INVALID_FORMAT
+                        params:
+                          rule: INVALID_FORMAT
+                    timestamp: '2026-10-17T23:28:08Z'
+                yamlSyntax:
+                  summary: YAML ilegible
+                  value:
+                    type: https://tpi.utn.frc/errors/sandbox-invalid-grading-config
+                    title: SANDBOX_INVALID_GRADING_CONFIG
+                    status: 422
+                    detail: The grading configuration has errors.
+                    instance: /api/sandbox/grading/config/validate
+                    code: SANDBOX_INVALID_GRADING_CONFIG
+                    params:
+                      errorCount: 1
+                    errors:
+                      - field: grading_config
+                        code: VALIDATION_INVALID_FORMAT
+                        params:
+                          rule: YAML_SYNTAX
+                          line: 2
+                          column: 18
+                    timestamp: '2026-10-17T23:28:08Z'
+  /api/sandbox/grading/profiles:
+    get:
+      summary: Catálogo de perfiles activos para docentes y el Motor de Desafíos
+      description: >-
+        Devuelve el catálogo de perfiles de corrección activos almacenados en la base de datos (HU-8.1-T4).
+        Requiere rol docente (app.security.roles.teacher, PROFESSOR por defecto) o un servicio con MS y el scope
+        sandbox.executions.use. No concede acceso a un usuario que solo tenga rol ADMIN. Los scopes literales
+        ROLE_* en servicios se descartan. El scope quedó decidido en el issue #595 (D55 y D59): no hay scope propio para el Motor,
+        que llega a través de Practical; esta operación usa el scope canónico existente.
+      operationId: listGradingProfiles
+      responses:
+        '200':
+          description: Catálogo de perfiles activos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradingProfilesResponse'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: >-
+            Petición autenticada sin rol docente ni los permisos MS y sandbox.executions.use de servicio
+            (FORBIDDEN); incluye usuarios ADMIN sin rol docente.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/grading/tools:
+    get:
+      summary: Catálogo de herramientas predefinidas con descripciones legibles (HU-12.3-T4)
+      description: >-
+        Devuelve el catálogo de herramientas de análisis predefinidas del Sandbox con descripciones
+        en lenguaje plano comprensibles para docentes y alumnos, ocultando detalles técnicos internos
+        (HU-12.3-T4, D58). Requiere rol docente (PROFESSOR) o servicio con MS y scope sandbox.executions.use.
+      operationId: listGradingTools
+      responses:
+        '200':
+          description: Catálogo de herramientas predefinidas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ToolsResponse'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición autenticada sin rol docente ni permiso de servicio adecuado (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/grading/tools/validate:
+    post:
+      summary: Validar configuración de una herramienta sin ejecutarla (HU-12.3-T4, D56)
+      description: >-
+        Valida que la herramienta exista, aplique al lenguaje solicitado, coincida con la versión
+        (si se especifica) y que sus parámetros estén dentro de los rangos permitidos (HU-12.3-T4, D56).
+        No ejecuta contenedores ni consume cupo. Siempre responde 200 con el booleano valid y la lista
+        de errores si los hubiera. Requiere rol docente (PROFESSOR) o servicio con MS y scope sandbox.executions.use.
+      operationId: validateGradingTool
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateToolRequest'
+      responses:
+        '200':
+          description: Resultado de la validación.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidateToolResponse'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición autenticada sin rol docente ni permiso de servicio adecuado (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/grading/challenges/statistics:
+    get:
+      summary: Consultar estadísticas de corrección por desafío para el docente
+      description: >-
+        Devuelve métricas técnicas agregadas (entregas totales y completadas, promedio técnico
+        y ranking de tests más fallados) para la tupla (tests_repo, tests_path). Excluye
+        ejecuciones de prueba (is_dry_run = false). El Sandbox no decide la aprobación, la
+        decide el Motor; los campos de aprobación y pass_threshold se mantienen obsoletos
+        por compatibilidad y se retirarán cuando se confirme que ningún servicio los usa.
+        Requiere rol de docente (app.security.roles.teacher).
+      operationId: getChallengeStatistics
+      parameters:
+        - name: tests_repo
+          in: query
+          required: true
+          description: Repositorio de los tests privados en formato owner/repo.
+          schema:
+            type: string
+            maxLength: 200
+            pattern: '^(?!\.\.?/)[A-Za-z0-9._-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+        - name: tests_path
+          in: query
+          required: true
+          description: Ruta relativa del archivo grading.yml dentro del repositorio de tests.
+          schema:
+            type: string
+            maxLength: 256
+            pattern: '^(?!.*\.\.)(?!(?:.*/)?\.(?:/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$'
+        - name: pass_threshold
+          in: query
+          required: false
+          deprecated: true
+          description: >-
+            Obsoleto: el Sandbox no decide la aprobación, la decide el Motor; se mantiene por
+            compatibilidad y se retirará cuando se confirme que ningún servicio lo usa.
+          schema:
+            type: number
+            minimum: 0.0
+            maximum: 100.0
+            default: 60.0
+        - name: max_failed_tests
+          in: query
+          required: false
+          description: Cantidad máxima de tests en el ranking de más fallados.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+      responses:
+        '200':
+          description: Estadísticas de corrección agregadas para el desafío.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChallengeStatisticsResponse'
+        '400':
+          description: Parámetros de consulta faltantes o con formato inválido (VALIDATION_ERROR).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin permisos de docente (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/admin/executions:
+    get:
+      summary: Listar las ejecuciones reales de un desafío para docentes y administradores
+      description: >-
+        Lista paginada de las ejecuciones normales de un desafío, identificado por la tupla
+        (tests_repo, tests_path) como en las estadísticas. Excluye dry-runs. Orden estable por
+        created_at DESC, job_id DESC. Requiere rol docente (app.security.roles.teacher) o
+        administrador (app.security.roles.admin). En la v1 cualquier docente puede consultar
+        cualquier desafío (la propiedad es el issue 577).
+      operationId: listChallengeExecutions
+      parameters:
+        - name: tests_repo
+          in: query
+          required: true
+          description: Repositorio de los tests privados en formato owner/repo.
+          schema:
+            type: string
+            maxLength: 200
+            pattern: '^(?!\.\.?/)[A-Za-z0-9._-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+        - name: tests_path
+          in: query
+          required: true
+          description: Ruta relativa del archivo grading.yml dentro del repositorio de tests.
+          schema:
+            type: string
+            maxLength: 256
+            pattern: '^(?!.*\.\.)(?!(?:.*/)?\.(?:/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$'
+        - name: status
+          in: query
+          description: Estado público a conservar; sin valor se listan todos.
+          schema:
+            $ref: '#/components/schemas/ExecutionStatus'
+        - name: from
+          in: query
+          description: Cota inferior de created_at, incluida (ISO-8601).
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Cota superior de created_at, excluida (ISO-8601); no puede ser anterior a from.
+          schema:
+            type: string
+            format: date-time
+        - name: attempt_id
+          in: query
+          description: Identificador exacto del intento.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: page
+          in: query
+          description: Página desde cero.
+          schema:
+            type: integer
+            format: int32
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          description: Cantidad máxima de filas por página.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: >-
+            Página de ejecuciones. Un desafío sin ejecuciones, o una página fuera de rango, devuelve
+            items vacío conservando los totales.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeacherExecutionPage'
+        '400':
+          description: >-
+            VALIDATION_ERROR: falta tests_repo o tests_path, formato inválido, status desconocido,
+            fecha no ISO-8601, from posterior a to, o page/size fuera de rango.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin rol de docente ni de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/grading/targets/assignment:
+    get:
+      summary: Consultar la asignación y los destinos disponibles para un desafío
+      description: >-
+        Devuelve el destino de corrección asignado, el destino efectivo y los destinos disponibles
+        para la tupla (tests_repo, tests_path) (HU-10.3-T2). Informa si la asignación está bloqueada
+        por la existencia de entregas reales de alumnos (is_dry_run = false).
+        Requiere rol de docente o administrador (app.security.roles.teacher / app.security.roles.admin).
+      operationId: getTargetAssignment
+      parameters:
+        - name: tests_repo
+          in: query
+          required: true
+          description: Repositorio de los tests privados en formato owner/repo.
+          schema:
+            type: string
+            maxLength: 200
+            pattern: '^(?!\.\.?/)[A-Za-z0-9._-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+        - name: tests_path
+          in: query
+          required: true
+          description: Ruta relativa del archivo grading.yml dentro del repositorio de tests.
+          schema:
+            type: string
+            maxLength: 256
+            pattern: '^(?!.*\.\.)(?!(?:.*/)?\.(?:/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$'
+      responses:
+        '200':
+          description: Estado de asignación del desafío y destinos de ejecución disponibles.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TargetAssignmentResponse'
+        '400':
+          description: Parámetros de consulta faltantes o con formato inválido (VALIDATION_ERROR).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin permisos de docente o administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: >-
+            No hay destino asignado y la plataforma no cuenta con un target por defecto activo
+            (SANDBOX_PIPELINE_TARGET_UNAVAILABLE).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    put:
+      summary: Asignar, modificar o desasignar el destino de corrección de un desafío
+      description: >-
+        Asigna o actualiza el pipeline target para el desafío indicado por (tests_repo, tests_path),
+        o elimina la asignación explícita enviando target_id nulo para que el desafío revierta al
+        destino por defecto (HU-10.3-T3). Requiere rol docente o administrador.
+        La mutación se rechaza con 409 si ya existen entregas reales (is_dry_run = false) y el
+        destino solicitado difiere del actual.
+      operationId: putTargetAssignment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TargetAssignmentRequest'
+      responses:
+        '200':
+          description: Asignación actualizada exitosamente o confirmación idempotente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TargetAssignmentResponse'
+        '400':
+          description: >-
+            `VALIDATION_ERROR`: falta tests_repo o tests_path, o su formato es inválido.
+            `BAD_REQUEST`: el cuerpo JSON contiene claves desconocidas (additionalProperties: false)
+            o no se puede parsear.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin permisos de docente o administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >-
+            La asignación está bloqueada porque ya existen entregas reales para este desafío
+            (SANDBOX_TARGET_ASSIGNMENT_LOCKED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >-
+            El destino target_id solicitado no existe o se encuentra inactivo
+            (SANDBOX_TARGET_NOT_ASSIGNABLE).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: >-
+            Se pidió revertir al destino por defecto pero no hay un target por defecto activo
+            (SANDBOX_PIPELINE_TARGET_UNAVAILABLE).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/admin/executions/{id}/regrade:
+    post:
+      summary: Volver a correr una ejecución que terminó en INTERNAL_ERROR
+      description: >-
+        Pone en cola un run nuevo de la misma entrega (issue 555). Es el mismo intento, el mismo
+        `source_sha`, los mismos tests y la misma corrección: no se crea otra ejecución ni otro job y
+        **no consume un intento del alumno**. El job vuelve a `PENDING` sin resultado ni puntaje, la
+        ejecución vuelve a `QUEUED` y, cuando el run nuevo termina, se emite un `ExecutionCompleted` nuevo
+        (corrida 1, 2, ...) para la misma `execution_id`. Solo vale si el último estado es
+        `INTERNAL_ERROR`. Requiere rol de docente o de administrador (`app.security.roles.teacher` y
+        `app.security.roles.admin`) o un servicio con MS y el scope sandbox.executions.use; los scopes literales
+        ROLE_* de servicios se descartan. El scope quedó decidido en el issue #595 (D55 y D59): no hay scope propio para el Motor,
+        que llega a través de Practical; esta operación usa el scope canónico existente. El servicio no guarda
+        qué docente es dueño de cada desafío, así que no hay filtro por desafío. El tope por alumno no se aplica (un 429 por
+        las corridas del propio alumno dejaría al docente sin salida); el tope global de cola sí.
+        `Idempotency-Key` es obligatoria: la misma clave sobre la misma ejecución devuelve el mismo 202
+        sin un segundo run.
+      operationId: regradeExecution
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identificador de la ejecución a volver a correr.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: >-
+            Run nuevo en cola (`status: QUEUED`) o repetición idempotente (devuelve el estado actual de
+            la ejecución).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionAccepted'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: >-
+            El llamador autenticado no es docente, administrador ni un servicio con MS y
+            sandbox.executions.use (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: >-
+            SANDBOX_EXECUTION_NOT_FOUND. El id no es un UUID, no existe o es de un dry-run.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >-
+            SANDBOX_EXECUTION_NOT_REGRADABLE: el último estado de la ejecución no es `INTERNAL_ERROR`
+            (incluye una que ya está en cola o corriendo por un re-run anterior).
+            SANDBOX_IDEMPOTENCY_CONFLICT: la clave ya se usó para otra ejecución.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Falta el header `Idempotency-Key` (SANDBOX_MISSING_IDEMPOTENCY_KEY).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: >-
+            Profundidad máxima de cola alcanzada (SANDBOX_QUEUE_FULL). Es transitorio: reintentar con la
+            misma clave.
+          headers:
+            Retry-After:
+              description: >-
+                Espera sugerida en segundos (`app.execution.queue-full-retry-after-seconds`, default 30).
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/executions/{id}/evidence:
+    get:
+      summary: Evidencia de la corrida de una ejecución (docente, admin o servicio autorizado)
+      description: >-
+        Devuelve el `stdout`, el `stderr` y el flag `truncated` que el agente entregó con el resultado
+        (HU-4.4, issue 569). Es evidencia para el profesor: el `GET /executions/{id}` nunca la copia.
+        Requiere rol de docente o de administrador (`app.security.roles.teacher` y
+        `app.security.roles.admin`), o identidad de servicio `MS` con el scope
+        `sandbox.executions.use`. Un servicio sin ese scope y un alumno no pueden.
+      operationId: getExecutionEvidence
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identificador de la ejecución.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Evidencia de la corrida.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionEvidence'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: El llamador no es docente, administrador ni servicio autorizado (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: >-
+            SANDBOX_EXECUTION_NOT_FOUND. El id no es un UUID, no existe, no tiene job del camino
+            `repo + sha` (histórica o dry-run), o el job no tiene evidencia guardada.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/admin/grading/profiles:
+    get:
+      summary: Listar todos los perfiles de corrección (administración)
+      description: >-
+        Devuelve el listado completo de todos los perfiles de corrección registrados en la base de datos,
+        tanto activos como inactivos, ordenados por identificador ascendente (HU-8.2-T1).
+        Requiere rol de administrador (app.security.roles.admin, ADMIN por defecto).
+      operationId: listAdminGradingProfiles
+      responses:
+        '200':
+          description: Listado de perfiles de corrección para administración.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradingProfilesAdminResponse'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin permisos de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      summary: Dar de alta un perfil de corrección
+      description: >-
+        Registra un nuevo perfil de corrección en el catálogo (HU-8.2-T1). Por defecto nace inactivo
+        (active=false) salvo que se especifique lo contrario en el cuerpo.
+        Requiere rol de administrador (app.security.roles.admin, ADMIN por defecto).
+      operationId: createGradingProfile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGradingProfileRequest'
+      responses:
+        '201':
+          description: Perfil creado exitosamente. Devuelve la representación administrativa completa y el header Location.
+          headers:
+            Location:
+              description: URI del nuevo perfil creado.
+              schema:
+                type: string
+                format: uri-reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradingProfileAdmin'
+        '400':
+          description: >-
+            VALIDATION_ERROR si faltan campos obligatorios o no cumplen el formato/tamaño (errors[] indica los campos).
+            BAD_REQUEST si el cuerpo JSON no se puede leer o contiene claves desconocidas (additionalProperties=false).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin permisos de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ya existe un perfil en el catálogo con el mismo identificador (SANDBOX_PROFILE_ALREADY_EXISTS).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >-
+            El cuerpo es sintácticamente válido pero viola una regla de dominio de GradingProfile
+            (SANDBOX_PROFILE_INVALID), tal como imagen no fijada por digest sha256, cpus <= 0,
+            default > max o lista de opciones desordenada. El campo infractor se indica en params.field.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/admin/grading/profiles/{id}:
+    get:
+      summary: Obtener un perfil de corrección (administración)
+      description: >-
+        Devuelve la representación administrativa completa de un perfil por su identificador (HU-8.2-T1).
+        Requiere rol de administrador (app.security.roles.admin, ADMIN por defecto).
+      operationId: getAdminGradingProfile
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identificador canónico del perfil (ej. java21-junit).
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Representación administrativa del perfil.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradingProfileAdmin'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin permisos de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: El perfil solicitado no existe en el catálogo (SANDBOX_PROFILE_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    put:
+      summary: Actualizar un perfil de corrección
+      description: >-
+        Actualiza los atributos de un perfil existente (HU-8.2-T1). No permite modificar el id ni el estado active
+        (preserva el estado previo). Si se intenta reducir max_timeout_sec o max_memory_mb mientras hay jobs en curso
+        (DISPATCHED o RUNNING), se rechaza con 409 SANDBOX_PROFILE_IN_USE.
+        Requiere rol de administrador (app.security.roles.admin, ADMIN por defecto).
+      operationId: updateGradingProfile
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identificador canónico del perfil a modificar.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateGradingProfileRequest'
+      responses:
+        '200':
+          description: Perfil actualizado exitosamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradingProfileAdmin'
+        '400':
+          description: >-
+            VALIDATION_ERROR si faltan campos o violan restricciones de validación.
+            BAD_REQUEST si se envía id en el cuerpo o claves desconocidas.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin permisos de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: El perfil a actualizar no existe en el catálogo (SANDBOX_PROFILE_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >-
+            La actualización reduce max_timeout_sec o max_memory_mb y existen jobs de corrección en curso
+            para este perfil en DISPATCHED o RUNNING (SANDBOX_PROFILE_IN_USE).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >-
+            El cuerpo viola una regla de dominio de GradingProfile (SANDBOX_PROFILE_INVALID), indicando el campo en
+            params.field.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/admin/grading/profiles/{id}/activate:
+    post:
+      summary: Activar un perfil de corrección
+      description: >-
+        Activa un perfil en el catálogo para que pase a ofrecerse a los docentes (HU-8.2-T1).
+        Operación idempotente (si ya estaba activo, devuelve 200 sin cambios).
+        Requiere rol de administrador (app.security.roles.admin, ADMIN por defecto).
+      operationId: activateGradingProfile
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identificador canónico del perfil a activar.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Perfil activado exitosamente (active=true).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradingProfileAdmin'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin permisos de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: El perfil no existe en el catálogo (SANDBOX_PROFILE_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/admin/grading/profiles/{id}/deactivate:
+    post:
+      summary: Desactivar un perfil de corrección
+      description: >-
+        Desactiva un perfil en el catálogo (HU-8.2-T1). Operación idempotente. Si existen jobs en curso
+        (DISPATCHED o RUNNING) asociados a este perfil, se rechaza con 409 SANDBOX_PROFILE_IN_USE.
+        Requiere rol de administrador (app.security.roles.admin, ADMIN por defecto).
+      operationId: deactivateGradingProfile
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identificador canónico del perfil a desactivar.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Perfil desactivado exitosamente (active=false).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GradingProfileAdmin'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin permisos de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: El perfil no existe en el catálogo (SANDBOX_PROFILE_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >-
+            El perfil tiene jobs de corrección en curso en DISPATCHED o RUNNING y no puede desactivarse
+            (SANDBOX_PROFILE_IN_USE).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/admin/pipeline-targets:
+    get:
+      summary: Listar todos los destinos de ejecución (administración)
+      description: >-
+        Devuelve todos los destinos de ejecución registrados en `pipeline_target` (activos e inactivos),
+        ordenados por `id` ascendente (HU-10.1-T2). Nunca incluye el valor de la credencial.
+        Requiere rol de administrador (`app.security.roles.admin`, `ADMIN` por defecto).
+      operationId: listPipelineTargets
+      responses:
+        '200':
+          description: Listado de destinos de ejecución.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineTargetList'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin rol de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      summary: Dar de alta un destino de ejecución
+      description: >-
+        Registra un nuevo destino de ejecución en `pipeline_target` (HU-10.1-T2). Siempre nace con
+        `is_default: false`. El campo `credential_ref` recibe únicamente una referencia simbólica
+        `env:<NOMBRE_VAR>` cuyo prefijo pertenezca a `app.pipeline-targets.allowed-credential-prefixes`.
+        Requiere rol de administrador (`app.security.roles.admin`, `ADMIN` por defecto).
+      operationId: createPipelineTarget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineTargetCreate'
+            example:
+              name: GitHub Actions (organización)
+              kind: GITHUB_ACTIONS
+              repo: usuario-demo/tpi-grading-pipeline
+              workflow: grade.yml
+              ref: main
+              base_url: null
+              credential_ref: env:GITHUB_ACTIONS_ORG_TOKEN
+              oidc_repository_id: null
+              oidc_repository_owner_id: null
+              active: true
+      responses:
+        '201':
+          description: Destino creado exitosamente. Devuelve el destino creado (`is_default=false`) y el header Location.
+          headers:
+            Location:
+              description: URI del nuevo destino creado (`/api/sandbox/admin/pipeline-targets/{id}`).
+              schema:
+                type: string
+                format: uri-reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineTarget'
+        '400':
+          description: >-
+            VALIDATION_ERROR si algún campo incumple su formato o longitud (`errors[]` indica los campos, sin repetir
+            valores recibidos). BAD_REQUEST si el JSON es inválido o contiene claves desconocidas.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin rol de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >-
+            Ya existe un destino con el mismo nombre sin distinguir mayúsculas/minúsculas
+            (SANDBOX_PIPELINE_TARGET_NAME_TAKEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >-
+            SANDBOX_PIPELINE_TARGET_KIND_UNSUPPORTED si el `kind` no está soportado para despacho.
+            SANDBOX_PIPELINE_TARGET_INVALID si viola una regla de negocio (workflow sin `.yml`/`.yaml`,
+            `base_url` no nulo en GITHUB_ACTIONS, `ref` con prefijo `refs/`, `credential_ref` fuera de los prefijos
+            permitidos o `repo` ausente en un destino que no sea JENKINS). Un destino GITHUB_ACTIONS también se
+            rechaza si no coincide con el repositorio de confianza de OIDC (issue #550): `repo` distinto de
+            `app.security.oidc.expected-repository`, `refs/heads/<ref>` distinto de `app.security.oidc.expected-ref`,
+            `<repo>/.github/workflows/<workflow>@refs/heads/<ref>` distinto de
+            `app.security.oidc.expected-job-workflow-ref`, o `oidc_repository_id` / `oidc_repository_owner_id`
+            informados con un valor distinto de los esperados. El `detail` nombra el campo que no coincide y nunca
+            incluye los valores configurados. Con `kind = JENKINS` el detalle trae
+            `params.errors[]` con `{field, code}`:
+            JENKINS_URL_INVALID, JENKINS_HOST_NOT_ALLOWED, JENKINS_JOB_INVALID, CREDENTIAL_REF_REQUIRED y
+            JENKINS_REPO_NOT_ALLOWED. El `repo` ausente llega en `errors[]` nombrando el campo `repo`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/admin/pipeline-targets/{id}:
+    get:
+      summary: Obtener un destino de ejecución por id
+      description: >-
+        Devuelve el detalle administrativo de un destino de ejecución por su identificador numérico (HU-10.1-T2).
+        Requiere rol de administrador (`app.security.roles.admin`, `ADMIN` por defecto).
+      operationId: getPipelineTarget
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identificador numérico del destino de ejecución.
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Detalle del destino de ejecución.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineTarget'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin rol de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: El destino de ejecución no existe (SANDBOX_PIPELINE_TARGET_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    put:
+      summary: Actualizar un destino de ejecución
+      description: >-
+        Actualiza los atributos configurables de un destino existente (HU-10.1-T2). No admite modificar `kind`
+        (inmutable) ni `is_default` (se conmuta con `POST /{id}/default`). Desactivar el destino por defecto
+        (`active: false`) se rechaza con 409 SANDBOX_PIPELINE_TARGET_DEFAULT_PROTECTED.
+        Requiere rol de administrador (`app.security.roles.admin`, `ADMIN` por defecto).
+      operationId: updatePipelineTarget
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identificador numérico del destino a actualizar.
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineTargetUpdate'
+            example:
+              name: GitHub Actions (organización)
+              repo: usuario-demo/tpi-grading-pipeline
+              workflow: grade.yml
+              ref: main
+              base_url: null
+              credential_ref: env:GITHUB_ACTIONS_ORG_TOKEN
+              oidc_repository_id: null
+              oidc_repository_owner_id: null
+              active: true
+      responses:
+        '200':
+          description: Destino actualizado exitosamente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineTarget'
+        '400':
+          description: >-
+            VALIDATION_ERROR si algún campo incumple su formato o longitud. BAD_REQUEST si se envía `kind` u otra
+            clave desconocida en el cuerpo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin rol de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: El destino de ejecución no existe (SANDBOX_PIPELINE_TARGET_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >-
+            SANDBOX_PIPELINE_TARGET_NAME_TAKEN si el nombre ya está en uso por otro destino, o
+            SANDBOX_PIPELINE_TARGET_DEFAULT_PROTECTED si se intenta desactivar (`active: false`) el destino por defecto.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >-
+            SANDBOX_PIPELINE_TARGET_INVALID si el cuerpo viola una regla de negocio del destino, incluida la
+            coincidencia de un destino GITHUB_ACTIONS con el repositorio de confianza de OIDC (mismas reglas que el
+            alta). Esa regla solo se evalúa si cambian `repo`, `workflow`, `ref` o una columna OIDC: renombrar o
+            desactivar un destino que ya estaba mal configurado sigue siendo posible.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    delete:
+      summary: Eliminar un destino de ejecución
+      description: >-
+        Elimina físicamente un destino que no sea el actual destino por defecto ni esté referenciado por jobs o
+        asignaciones (HU-10.1-T2). Requiere rol de administrador (`app.security.roles.admin`, `ADMIN` por defecto).
+      operationId: deletePipelineTarget
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identificador numérico del destino a eliminar.
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: Destino eliminado exitosamente.
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin rol de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: El destino de ejecución no existe (SANDBOX_PIPELINE_TARGET_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >-
+            SANDBOX_PIPELINE_TARGET_DEFAULT_PROTECTED si se intenta borrar el destino por defecto, o
+            SANDBOX_PIPELINE_TARGET_IN_USE si el destino está referenciado por una clave foránea.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/admin/pipeline-targets/{id}/default:
+    post:
+      summary: Marcar un destino de ejecución como el único por defecto
+      description: >-
+        Promueve un destino activo a ser el único destino por defecto (`is_default: true`), desmarcando el anterior en
+        una única transacción (HU-10.1-T2). Operación idempotente si el destino ya es el por defecto.
+        Requiere rol de administrador (`app.security.roles.admin`, `ADMIN` por defecto).
+      operationId: markPipelineTargetDefault
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Identificador numérico del destino a promover como por defecto.
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Destino marcado como por defecto (`is_default=true`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineTarget'
+        '401':
+          description: Petición sin headers de identidad (UNAUTHENTICATED).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Petición sin rol de administrador (FORBIDDEN).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: El destino de ejecución no existe (SANDBOX_PIPELINE_TARGET_NOT_FOUND).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >-
+            Conflicto concurrente al cambiar el destino por defecto (SANDBOX_PIPELINE_TARGET_CONFLICT).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >-
+            El destino está inactivo y no puede marcarse como por defecto (SANDBOX_PIPELINE_TARGET_INVALID).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/sandbox/sql/operations:
+    post:
+      operationId: createSqlOperation
+      summary: Admit immutable service-authorized SQL work (contract v1)
+      description: See docs/app_doc/sql-sandbox-migration.md. No student-supplied official material.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SqlOperationInput'}
+      responses:
+        '202': {description: Work admitted or identical operation recovered}
+        '400': {description: Invalid versioned request}
+        '401': {description: Service identity required}
+        '403': {description: Service is not authorized}
+        '404': {description: Operation identity belongs to another service}
+        '409': {description: Identity conflicts with stored material}
+        '429': {description: Global SQL queue is full}
+        '503': {description: Compatible SQL worker unavailable}
+  /api/sandbox/sql/operations/capability:
+    get:
+      operationId: sqlCapability
+      summary: Read SQL worker availability without remote execution
+      responses:
+        '200': {description: Compatible recent worker heartbeat}
+        '400': {description: Invalid request}
+        '401': {description: Service identity required}
+        '403': {description: Service is not authorized}
+  /api/sandbox/sql/operations/cancel-visible:
+    post:
+      operationId: cancelVisibleSql
+      summary: Cancel only owned PREVIEW work in an authoritative attempt/version context
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SqlCancelVisible'}
+      responses:
+        '204': {description: Visible cancellation recorded}
+        '400': {description: Invalid context}
+        '401': {description: Service identity required}
+        '403': {description: Service is not authorized}
+  /api/sandbox/sql/operations/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: readSqlOperation
+      summary: Read owned operation and complete filtered evidence
+      responses:
+        '200': {description: Current operation}
+        '400': {description: Invalid operation UUID}
+        '401': {description: Service identity required}
+        '403': {description: Service is not authorized}
+        '404': {description: Unknown or foreign operation}
+    delete:
+      operationId: cancelSqlOperation
+      summary: Idempotently cancel owned unfinished work
+      responses:
+        '204': {description: Cancellation recorded}
+        '400': {description: Invalid operation UUID}
+        '401': {description: Service identity required}
+        '403': {description: Service is not authorized}
+        '404': {description: Unknown or foreign operation}
+  /api/sandbox/sql/operations/{id}/retry:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: retrySqlOperation
+      summary: Retry immutable failed/cancelled work without reopening completed evidence
+      responses:
+        '200': {description: Current owned operation}
+        '400': {description: Invalid operation UUID}
+        '401': {description: Service identity required}
+        '403': {description: Service is not authorized}
+        '404': {description: Unknown or foreign operation}
+        '429': {description: Global SQL queue is full}
+        '503': {description: Compatible SQL worker unavailable}
+webhooks:
+  executionCompleted:
+    post:
+      summary: Evento ExecutionCompleted emitido en el bus de eventos de la plataforma (Kafka)
+      description: >-
+        Notificación asíncrona enviada a través de Kafka (topic sandbox.events, configurable vía
+        app.kafka.topics.execution-completed) cuando una ejecución alcanza un estado terminal. Transporta
+        únicamente el estado y metadatos básicos en el sobre de plataforma con seis campos base y organization_id opcional (SkillHub
+        contratos-kafka v3, issue #122; CA1, CA2; claves en snake_case desde contratos-kafka v8, issue 273), con execution_id como clave de particionado en Kafka
+        para ordenamiento determinístico. T05 utiliza este evento como disparador para invocar
+        GET /api/sandbox/executions/{id} y obtener la salida cruda completa (Claim-Check pattern).
+        Especificación formal AsyncAPI 3.0 en doc-sandbox/arquitectura/events.asyncapi.yaml.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionCompletedPlatformEnvelope'
+      responses:
+        '200':
+          description: Evento recibido y procesado por los consumidores (ej. T05).
+components:
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Clave natural con forma `submissionId:attemptNumber`.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+  schemas:
+    ExecutionPage:
+      type: object
+      required: [items, page, size, total_elements, total_pages]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ExecutionSummary'
+        page:
+          type: integer
+          format: int32
+          minimum: 0
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total_elements:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Ejecuciones normales del intento, sin paginar.
+        total_pages:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Total dividido por size, redondeado hacia arriba; cero si no hay ejecuciones.
+    ExecutionSummary:
+      type: object
+      required: [execution_id, status, created_at, source_sha, profile_id]
+      description: >-
+        Resumen liviano; no incluye resultado completo, tarballs, configuración ni detalle de tests.
+        Score sigue la semántica del GET por ID: solo si el resultado fue aceptado y hay ambos puntajes.
+      properties:
+        execution_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ExecutionStatus'
+        score:
+          $ref: '#/components/schemas/ExecutionScore'
+        created_at:
+          type: string
+          format: date-time
+          description: Creación persistida, también presente cuando está en cola.
+        completed_at:
+          type: string
+          format: date-time
+          description: Cierre persistido; se omite cuando no está disponible.
+        source_sha:
+          type: string
+          minLength: 40
+          maxLength: 40
+        profile_id:
+          type: string
+    TeacherExecutionPage:
+      type: object
+      required: [items, page, size, total_elements, total_pages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TeacherExecution'
+        page:
+          type: integer
+          format: int32
+          minimum: 0
+        size:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+        total_elements:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Ejecuciones normales que cumplen los filtros, sin paginar.
+        total_pages:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Total dividido por size, redondeado hacia arriba; cero si no hay ejecuciones.
+    TeacherExecution:
+      type: object
+      required: [execution_id, attempt_id, status, created_at, regrade_count, rerunnable]
+      description: >-
+        Fila liviana del listado docente; el detalle sigue disponible por el GET por ID de servicio.
+      properties:
+        execution_id:
+          type: string
+          format: uuid
+        attempt_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/ExecutionStatus'
+        created_at:
+          type: string
+          format: date-time
+          description: Alta persistida, también presente cuando está en cola.
+        completed_at:
+          type: string
+          format: date-time
+          description: Cierre persistido; se omite mientras la ejecución no terminó.
+        duration_ms:
+          type: integer
+          format: int64
+          description: Milisegundos entre created_at y completed_at; se omite mientras no terminó.
+        error_cause:
+          type: string
+          enum: [INFRA_FAILED, TIMED_OUT, AGENT_ERROR]
+          description: >-
+            Solo con status INTERNAL_ERROR. INFRA_FAILED: falló la infraestructura; TIMED_OUT: el
+            coordinador cerró un job que superó su ventana; AGENT_ERROR: el job se completó con un
+            estado del agente que se traduce a INTERNAL_ERROR.
+        regrade_count:
+          type: integer
+          minimum: 0
+          description: Cuántas veces un docente pidió volver a corregir esta ejecución; 0 si nunca.
+        rerunnable:
+          type: boolean
+          description: Verdadero solo si status es INTERNAL_ERROR.
+    CreateExecutionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - profile_id
+        - student_id
+        - course_id
+        - attempt_id
+        - source
+        - tests
+      properties:
+        profile_id:
+          $ref: '#/components/schemas/ProfileId'
+        student_id:
+          type: string
+          description: Correlación opaca; también es la clave del tope de entregas simultáneas en vuelo por alumno.
+        course_id:
+          type: string
+          description: Correlación opaca; el sandbox no valida su dominio.
+        attempt_id:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: >-
+            Intento del alumno al que pertenece la entrega. Junto con `source.sha` identifica la
+            entrega: el mismo par devuelve la ejecución original (HU-1.1-T4).
+        source:
+          $ref: '#/components/schemas/SourceRequest'
+        tests:
+          $ref: '#/components/schemas/TestsRequest'
+        evaluation_ref:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '^[A-Za-z0-9._:-]+$'
+          description: >-
+            Opcional (D34, D49). Referencia opaca que genera quien pide la evaluación, única por
+            entrega. Una misma entrega `(attempt_id, source.sha)` admite un job por referencia: otra
+            referencia crea otra ejecución; repetir la misma con el mismo contenido devuelve la
+            ejecución original aunque cambie `Idempotency-Key`, y con otro contenido responde 409.
+            Sin el header `Idempotency-Key`, se usa como clave. No se devuelve en la respuesta.
+        publication_id:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          description: >-
+            Opcional. `publication_id` de la publicación congelada de Practical que se corrige (UUID en
+            minúscula). Viaja junto con `publication_revision` o no viaja; se guarda en el job y no se
+            devuelve en la respuesta.
+        publication_revision:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: >-
+            Opcional. `publication_revision` (SHA-256 en hexadecimal minúscula) de esa publicación. Viaja
+            junto con `publication_id` o no viaja.
+        component_stacks:
+          type: array
+          maxItems: 32
+          description: >-
+            Opcional. Stack de cada componente de la composición congelada de Practical; es la autoridad sobre
+            el stack (un `stack_id` de `tests/composition-evaluation.json` solo se compara). Se omite si no hay.
+            Un `stack_id` fuera de los seis del contrato, un `component_id` repetido o uno mal formado se
+            rechaza con 400 `VALIDATION_ERROR`.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - component_id
+              - stack_id
+            properties:
+              component_id:
+                type: string
+                pattern: '^[a-z][a-z0-9-]{1,30}[a-z0-9]$'
+              stack_id:
+                type: string
+                maxLength: 50
+    SourceRequest:
+      type: object
+      additionalProperties: false
+      description: El código del alumno, por repo + sha.
+      required:
+        - repo
+        - sha
+      properties:
+        repo:
+          type: string
+          maxLength: 200
+          pattern: '^(?!\.\.?/)[A-Za-z0-9._-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+          description: Repositorio de GitHub como `owner/nombre`, sin esquema ni espacios.
+        sha:
+          type: string
+          pattern: '^[0-9a-f]{40}$'
+          description: Commit a corregir, 40 hexadecimales en minúscula.
+    TestsRequest:
+      type: object
+      additionalProperties: false
+      description: Los tests privados, por repo + sha + path.
+      required:
+        - repo
+        - sha
+        - path
+      properties:
+        repo:
+          type: string
+          maxLength: 200
+          pattern: '^(?!\.\.?/)[A-Za-z0-9._-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+          description: Repositorio de GitHub como `owner/nombre`.
+        sha:
+          type: string
+          pattern: '^[0-9a-f]{40}$'
+          description: Commit de los tests, 40 hexadecimales en minúscula.
+        path:
+          type: string
+          maxLength: 256
+          pattern: '^(?!.*\.\.)(?!(?:.*/)?\.(?:/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$'
+          description: >-
+            Ruta relativa del ejercicio dentro del repo de tests: hasta 256 caracteres, solo letras,
+            dígitos, `.`, `_`, `-` y `/` como separador; sin `..`, sin segmentos `.` (como `./tests`
+            o `a/./b`), sin barra inicial ni metacaracteres de shell.
+    ExecutionAccepted:
+      type: object
+      additionalProperties: false
+      description: >-
+        Respuesta 202 del alta de una ejecución. `status` es `QUEUED` en el alta y el estado
+        persistido real cuando la petición reproduce una ejecución ya existente (idempotencia).
+      required:
+        - execution_id
+        - status
+      properties:
+        execution_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/ExecutionStatus'
+    ExecutionEvidence:
+      type: object
+      additionalProperties: false
+      description: >-
+        Evidencia de la corrida para el profesor (issue 569): lo que el agente entregó en `evidence`.
+        El agente puede haber recortado cada stream por el principio para entrar en su tope.
+      required:
+        - stdout
+        - stderr
+        - truncated
+      properties:
+        stdout:
+          type: string
+          description: Salida estándar de la corrida; `""` si no hubo.
+        stderr:
+          type: string
+          description: Salida de error de la corrida; `""` si no hubo.
+        truncated:
+          type: boolean
+          description: "`true` si el agente recortó alguno de los dos streams."
+    Execution:
+      type: object
+      additionalProperties: false
+      required:
+        - execution_id
+        - status
+      properties:
+        execution_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/ExecutionStatus'
+        outcome:
+          type: string
+          enum:
+            - GRADED
+            - NOT_APPLICABLE
+            - ERROR
+          description: >-
+            Desenlace de la evaluación (HU-12.2-T3, D51). GRADED cuando el job terminal tiene score
+            (COMPLETED, TIMEOUT o MEMORY_LIMIT); ERROR cuando status es INTERNAL_ERROR, junto con
+            failure si se conoce la causa. Se omite en QUEUED/RUNNING, en el camino histórico y en un
+            job terminal sin score que no falló. NOT_APPLICABLE se emite cuando la herramienta no
+            aplica a la entrega (ej. PMD sin fuentes Java en la entrega, HU-12.3-T4).
+        score_ratio:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: >-
+            score.earned / score.max entre 0 y 1, redondeado a cuatro decimales (HALF_UP). Solo con
+            outcome GRADED; no reemplaza a score (HU-12.2-T3, D50).
+        created_at:
+          type: string
+          format: date-time
+          description: Instante persistido de creación; solo en jobs terminales y si está disponible.
+        completed_at:
+          type: string
+          format: date-time
+          description: Instante persistido de cierre; solo en jobs terminales y si está disponible.
+        duration_ms:
+          type: integer
+          format: int64
+          description: >-
+            completed_at menos claimed_at en milisegundos enteros. Solo en jobs terminales;
+            se omite si falta alguna fecha. Cero es válido. No incluye el tiempo en cola.
+        attempt_id:
+          type: string
+          description: Identificador del intento persistido; solo en jobs terminales y si está disponible.
+        source_sha:
+          type: string
+          description: Commit evaluado persistido; solo en jobs terminales y si está disponible.
+        profile_id:
+          type: string
+          description: Perfil evaluado persistido; solo en jobs terminales y si está disponible.
+        tool_version:
+          type: string
+          description: >-
+            Versión de la herramienta (imagen del runner) con la que corrió la evaluación, congelada al
+            aceptarla (HU-12.3-T2, D66). Solo en jobs terminales; se omite en filas anteriores a V44 y
+            cuando el catálogo no tenía versión. Nunca expone los límites del catálogo.
+        runner_image_digest:
+          type: string
+          pattern: '^.+@sha256:[0-9a-f]{64}$'
+          description: >-
+            Imagen del runner con la que corrió, pineada por digest sha256; el mismo valor que lleva el
+            evento ExecutionCompleted (HU-12.3-T2, D66). Solo en jobs terminales; se omite si todavía no
+            se fijó (fila legacy que no llegó a reclamarse).
+        result:
+          $ref: '#/components/schemas/RawResult'
+        score:
+          type: object
+          additionalProperties: false
+          required:
+            - earned
+            - max
+          description: >-
+            Solo en el camino repo + sha, cuando HU-4.2 guardó el puntaje. Puntaje de los tests, con
+            hasta 2 decimales; no necesariamente la nota final.
+          properties:
+            earned:
+              type: number
+              minimum: 0
+            max:
+              type: number
+              exclusiveMinimum: 0
+        suites:
+          type: array
+          description: >-
+            Solo en el camino repo + sha y solo si el agente informó COMPLETED (vacía si no compiló).
+          items:
+            $ref: '#/components/schemas/SuiteRun'
+        tests:
+          type: array
+          description: >-
+            Solo en el camino repo + sha y solo si el agente informó COMPLETED. Sin mensajes ni trazas.
+            Incluye como NOT_RUN los tests que una suite descubrió y nunca corrieron (issue #385),
+            solo para las suites con visibilidad tests.
+          items:
+            $ref: '#/components/schemas/TestOutcome'
+        compilation:
+          type: object
+          additionalProperties: false
+          required:
+            - status
+          description: >-
+            Solo en el camino repo + sha y solo si el agente informó COMPLETED con evidencia de
+            compilación. Se omite si el agente no la informó; nunca se infiere de suites o tests
+            vacíos. Sin mensajes del compilador.
+          properties:
+            status:
+              type: string
+              enum:
+                - OK
+                - FAILED
+            reason:
+              type: string
+              enum:
+                - project_too_large
+                - timed_out
+                - rejected
+              description: >-
+                Solo presente cuando status es FAILED. Motivo cerrado del fallo: project_too_large, timed_out o rejected.
+        failure:
+          $ref: '#/components/schemas/Failure'
+      description: >-
+        Ejecución histórica creada con el camino `files[]` retirado (tabla `executions`): result se
+        omite en QUEUED y RUNNING; en estados terminales contiene la salida cruda disponible, sin
+        veredicto de negocio. Camino repo + sha: nunca hay result; el estado se
+        traduce desde el job con la tabla de 06-api.md §2.2 y, con el resultado aceptado, se suman
+        score, suites y tests. Los seis metadatos opcionales created_at, completed_at, duration_ms,
+        attempt_id, source_sha y profile_id solo aparecen en jobs terminales (incluidos errores);
+        se omiten en QUEUED/RUNNING y en el camino histórico. INTERNAL_ERROR nunca es una nota cero.
+        El job_id, claimed_at y dispatched_at no se exponen.
+    ExecutionStatus:
+      type: string
+      enum:
+        - QUEUED
+        - RUNNING
+        - COMPLETED
+        - TIMEOUT
+        - MEMORY_LIMIT
+        - INTERNAL_ERROR
+    Failure:
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - cause
+        - retryable
+      description: >-
+        Información técnica del fallo cuando el estado público es INTERNAL_ERROR (HU-12.1-T2,
+        HU-12.2-T3 D43). Se omite en cualquier otro estado.
+      properties:
+        code:
+          type: string
+          description: >-
+            Código estable en snake_case de una lista cerrada: los de plataforma
+            (invalid_grading_config, download_failed, download_rejected, not_claimed, run_timed_out)
+            más los CauseCode del agente. Es el campo que el consumidor debe mapear.
+        cause:
+          type: string
+          description: >-
+            Descripción técnica fija del código, para el docente y no para el alumno. Nunca trae el
+            detalle libre del agente; un código desconocido repite el código.
+        retryable:
+          type: boolean
+          description: >-
+            Indica si el fallo admite reintento automático o manual (regrade). Para
+            invalid_grading_config es siempre false.
+    SuiteRun:
+      type: object
+      additionalProperties: false
+      description: >-
+        Estado de ejecución de una suite; distingue "falló" de "no llegó a correr".
+        Incluye además el puntaje de la suite (score con earned y max) y el conteo de tests
+        (passed_tests y total_tests), recalculados a partir del grading_config (HU-8.4-T7).
+        Una suite se considera aprobada cuando total_tests > 0, passed_tests == total_tests y su status es COMPLETED. Una suite sin tests evaluados informa 0/0 con puntaje 0 y no se considera aprobada.
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - COMPLETED
+            - TIMEOUT
+            - OOM
+            - ERROR
+        visibility:
+          type: string
+          enum:
+            - tests
+            - status
+            - score
+          description: >-
+            Política de visibilidad del feedback para la suite (por defecto tests). Viene siempre en
+            el camino repo + sha en cada elemento de suites[]. El Sandbox no filtra; G05 utiliza este
+            valor para determinar qué expone al alumno.
+          x-tbd: "nombres a confirmar, propuesta v3.3 §2.5"
+        score:
+          type: object
+          additionalProperties: false
+          required:
+            - earned
+            - max
+          properties:
+            earned:
+              type: number
+              minimum: 0
+            max:
+              type: number
+              exclusiveMinimum: 0
+        passed_tests:
+          type: integer
+          minimum: 0
+        total_tests:
+          type: integer
+          minimum: 0
+    TestOutcome:
+      type: object
+      additionalProperties: false
+      description: >-
+        Un método de test. Sin mensaje de aserción ni traza, porque pueden revelar un test oculto.
+        Qué ve el alumno lo decide G05. El estado NOT_RUN marca un test que la suite descubrió y
+        que nunca corrió (issue #385).
+      properties:
+        suite:
+          type: string
+        class_name:
+          type: string
+        method_name:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum:
+            - PASSED
+            - FAILED
+            - ERROR
+            - SKIPPED
+            - NOT_RUN
+    DryRunRequest:
+      type: object
+      additionalProperties: false
+      description: >-
+        Pedido de dry-run (HU-9.2-T2). No es una entrega: no lleva student_id, course_id, attempt_id
+        ni profile_id (el perfil sale de grading_config), y cualquiera de esas claves es desconocida.
+      required:
+        - grading_config
+        - source
+        - tests
+      properties:
+        grading_config:
+          type: string
+          minLength: 1
+          maxLength: 262144
+          description: >-
+            Contenido del grading.yml borrador. maxLength cuenta caracteres; el servicio además exige
+            hasta 262144 bytes en UTF-8 (256 KiB, el mismo tope del despacho). Un exceso de bytes
+            responde 400 VALIDATION_ERROR con params.field = grading_config, params.max_bytes = 262144
+            y errors[] con VALIDATION_TOO_LONG, max y max_bytes, igual que POST /grading/config/validate.
+            Tiene que pasar la validación que el coordinador aplica al despachar.
+        source:
+          $ref: '#/components/schemas/SourceRequest'
+        tests:
+          $ref: '#/components/schemas/TestsRequest'
+    DryRunAccepted:
+      type: object
+      additionalProperties: false
+      required:
+        - dry_run_id
+        - status
+        - config_sha256
+      properties:
+        dry_run_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          const: QUEUED
+        config_sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: >-
+            SHA-256 de los bytes UTF-8 de grading_config, en hexadecimal minúscula. El formulario lo
+            compara con el del borrador en pantalla para saber si el resultado le corresponde.
+    DryRun:
+      type: object
+      additionalProperties: false
+      description: >-
+        Estado y resultado de un dry-run (HU-9.2-T6). Los campos que no aplican se omiten. La tabla de
+        qué trae cada estado está en 06-api.md §2.9.
+      required:
+        - dry_run_id
+        - status
+        - config_sha256
+        - created_at
+      properties:
+        dry_run_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ExecutionStatus'
+        config_sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        created_at:
+          type: string
+          format: date-time
+          description: Aceptación del dry-run, en UTC y en segundos enteros.
+        completed_at:
+          type: string
+          format: date-time
+          description: Fin del job, en UTC y en segundos enteros. Se omite mientras está en curso.
+        failure:
+          $ref: '#/components/schemas/Failure'
+        score:
+          type: object
+          additionalProperties: false
+          required:
+            - earned
+            - max
+          description: >-
+            Puntaje total, solo con el job COMPLETED y puntuado (también en TIMEOUT y MEMORY_LIMIT).
+            Hasta 2 decimales.
+          properties:
+            earned:
+              type: number
+              minimum: 0
+            max:
+              type: number
+              exclusiveMinimum: 0
+        compilation:
+          type: object
+          additionalProperties: false
+          required:
+            - status
+          description: Solo con el estado público COMPLETED y si el agente la informó.
+          properties:
+            status:
+              type: string
+              enum:
+                - OK
+                - FAILED
+            reason:
+              type: string
+              enum:
+                - project_too_large
+                - timed_out
+                - rejected
+              description: >-
+                Solo presente cuando status es FAILED. Motivo cerrado del fallo: project_too_large, timed_out o rejected.
+        suites:
+          type: array
+          description: Solo con el estado público COMPLETED.
+          items:
+            $ref: '#/components/schemas/DryRunSuite'
+        tests:
+          type: array
+          description: >-
+            Solo con el estado público COMPLETED. Sin mensajes ni trazas. Incluye como NOT_RUN los tests
+            que una suite descubrió y nunca corrieron (issue #385).
+          items:
+            $ref: '#/components/schemas/TestOutcome'
+    DryRunSuite:
+      type: object
+      additionalProperties: false
+      description: >-
+        Una suite del borrador con su puntaje. Solo se guarda el total, así que el puntaje de la suite
+        se recalcula con el grading_config guardado; si ese config ya no se puede leer, score,
+        passed_tests y total_tests se omiten. Sin visibility: el docente ve todo.
+      required:
+        - id
+        - status
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - COMPLETED
+            - TIMEOUT
+            - OOM
+            - ERROR
+        score:
+          type: object
+          additionalProperties: false
+          required:
+            - earned
+            - max
+          properties:
+            earned:
+              type: number
+              minimum: 0
+            max:
+              type: number
+              exclusiveMinimum: 0
+        passed_tests:
+          type: integer
+          minimum: 0
+        total_tests:
+          type: integer
+          minimum: 0
+    RawResult:
+      type: object
+      additionalProperties: false
+      properties:
+        stdout:
+          type: string
+          maxLength: 65536
+          description: >-
+            Evidencia solo para el profesor (HU-7.1-T6): puede contener mensajes de aserción y trazas
+            de los tests. No mostrarla al alumno.
+        stderr:
+          type: string
+          maxLength: 65536
+          description: >-
+            Evidencia solo para el profesor (HU-7.1-T6): puede contener mensajes de aserción y trazas
+            de los tests. No mostrarla al alumno.
+        reports:
+          type: array
+          description: >-
+            Evidencia solo para el profesor (HU-7.1-T6): los reportes de la herramienta pueden nombrar
+            tests y mostrar sus mensajes. No mostrarlos al alumno.
+          items:
+            $ref: '#/components/schemas/RawReport'
+        exit_code:
+          type: [integer, "null"]
+          description: >-
+            Código de salida de la herramienta del perfil, crudo. Nulo cuando la herramienta no
+            llegó a correr. El sandbox no lo interpreta.
+      x-audience: professor
+      description: >-
+        Datos crudos; su contenido no certifica que una entrega sea correcta. stdout, stderr y reports
+        son evidencia solo para el profesor (HU-7.1-T6, 06-api.md §2.3): G05 no debe mostrárselos al
+        alumno. El Sandbox no puede hacer cumplir esa regla porque el GET lo llama el backend de G05
+        con identidad de servicio y no conoce al usuario final.
+    RawReport:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - content
+      properties:
+        name:
+          type: string
+          description: Ruta relativa del archivo dentro del buzón de reportes.
+        content:
+          type: string
+          contentEncoding: base64
+          description: >-
+            Bytes del archivo tal como los produjo la herramienta, en base64 estándar (RFC 4648, con
+            relleno). Siempre base64, sea texto o binario: así ningún byte se altera ni se adivina su
+            codificación. El sandbox no lo interpreta.
+    ProfileId:
+      type: string
+      description: >-
+        Identificador del perfil de ejecución configurado (informativo, no normativo; los valores son
+        los de la lista cerrada de la API de ejecuciones, distinta del catálogo de GET /grading/profiles
+        hasta HU-8.2).
+      enum:
+        - java21-junit
+        - java21-pmd
+        - java21-checkstyle
+    ValidateGradingConfigRequest:
+      type: object
+      additionalProperties: false
+      description: Pedido de validación en seco de un grading.yml borrador (HU-8.3-T2).
+      required:
+        - grading_config
+      properties:
+        grading_config:
+          type: string
+          minLength: 1
+          maxLength: 262144
+          pattern: '\S'
+          description: >-
+            Contenido del grading.yml borrador, no en blanco. maxLength cuenta caracteres (400
+            VALIDATION_ERROR); el servicio además exige hasta 262144 bytes en UTF-8, el tope del despacho
+            (400 VALIDATION_ERROR con params.field = grading_config, params.max_bytes = 262144
+            y errors[] con VALIDATION_TOO_LONG, max y max_bytes).
+    ValidateGradingConfigResponse:
+      type: object
+      required:
+        - valid
+        - warnings
+      properties:
+        valid:
+          type: boolean
+          enum:
+            - true
+          description: Siempre true; un borrador rechazado responde 422.
+        warnings:
+          type: array
+          description: Claves aceptadas que el Sandbox no usa; vacío si no hay.
+          items:
+            $ref: '#/components/schemas/GradingConfigWarning'
+    GradingConfigWarning:
+      type: object
+      required:
+        - field
+        - code
+      properties:
+        field:
+          type: string
+          description: Clave del grading.yml. Hoy solo image, retirada con HU-8.1-T5.
+          example: image
+        code:
+          type: string
+          enum:
+            - DEPRECATED_IGNORED
+          description: La clave se acepta y se ignora.
+    Problem:
+      type: object
+      additionalProperties: true
+      required:
+        - type
+        - title
+        - status
+        - detail
+        - instance
+        - code
+        - params
+        - errors
+        - timestamp
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+        code:
+          type: string
+          enum:
+            - SANDBOX_UNSUPPORTED_LANGUAGE
+            - SANDBOX_MISSING_IDEMPOTENCY_KEY
+            - SANDBOX_IDEMPOTENCY_CONFLICT
+            - SANDBOX_QUEUE_FULL
+            - SANDBOX_STUDENT_LIMIT_EXCEEDED
+            - SANDBOX_EXECUTION_NOT_FOUND
+            - SANDBOX_DRY_RUN_NOT_FOUND
+            - SANDBOX_EXECUTION_NOT_REGRADABLE
+            - SANDBOX_TOKEN_EXPIRED
+            - SANDBOX_INVALID_TOKEN
+            - SANDBOX_TOKEN_ALREADY_USED
+            - SANDBOX_UNKNOWN_KEY_ID
+            - RATE_LIMITED
+            - SANDBOX_GRADING_JOB_NOT_FOUND
+            - SANDBOX_JOB_ALREADY_CLAIMED
+            - JOB_NOT_READY
+            - SANDBOX_JOB_NOT_SERVABLE
+            - SANDBOX_STALE_CLAIM
+            - SANDBOX_MANIFEST_UNAVAILABLE
+            - SANDBOX_MANIFEST_VERSION_UNSUPPORTED
+            - SANDBOX_STORED_CONFIG_UNREADABLE
+            - SANDBOX_RESULT_LENGTH_REQUIRED
+            - SANDBOX_RESULT_TOO_LARGE
+            - SANDBOX_RESULT_BODY_INCOMPLETE
+            - SANDBOX_RESULT_INVALID
+            - SANDBOX_RESULT_JOB_MISMATCH
+            - SANDBOX_PROFILE_NOT_FOUND
+            - SANDBOX_PROFILE_ALREADY_EXISTS
+            - SANDBOX_PROFILE_INVALID
+            - SANDBOX_PROFILE_IN_USE
+            - SANDBOX_INVALID_GRADING_CONFIG
+            - SANDBOX_PIPELINE_TARGET_NOT_FOUND
+            - SANDBOX_PIPELINE_TARGET_NAME_TAKEN
+            - SANDBOX_PIPELINE_TARGET_DEFAULT_PROTECTED
+            - SANDBOX_PIPELINE_TARGET_IN_USE
+            - SANDBOX_PIPELINE_TARGET_CONFLICT
+            - SANDBOX_PIPELINE_TARGET_INVALID
+            - SANDBOX_PIPELINE_TARGET_KIND_UNSUPPORTED
+            - SANDBOX_TARGET_ASSIGNMENT_LOCKED
+            - SANDBOX_TARGET_NOT_ASSIGNABLE
+            - SANDBOX_PIPELINE_TARGET_UNAVAILABLE
+            - SANDBOX_DRY_RUN_RATE_LIMITED
+            - SANDBOX_DRY_RUN_IN_PROGRESS
+            - VALIDATION_ERROR
+            - UNAUTHENTICATED
+            - FORBIDDEN
+            - ROUTE_NOT_FOUND
+            - BAD_REQUEST
+            - METHOD_NOT_ALLOWED
+            - NOT_ACCEPTABLE
+            - TIMEOUT
+            - CONFLICT
+            - PAYLOAD_TOO_LARGE
+            - UNSUPPORTED_MEDIA_TYPE
+            - SERVICE_UNAVAILABLE
+            - INTERNAL_ERROR
+        params:
+          type: object
+          additionalProperties: true
+          description: >-
+            Datos variables del error, con nombre en camelCase (contrato común de errores, issue #287):
+            retryAfterSeconds en SANDBOX_QUEUE_FULL, SANDBOX_STUDENT_LIMIT_EXCEEDED, RATE_LIMITED, SANDBOX_DRY_RUN_RATE_LIMITED y SANDBOX_DRY_RUN_IN_PROGRESS
+            (además del header Retry-After), in_flight y limit en SANDBOX_STUDENT_LIMIT_EXCEEDED,
+            profileId en SANDBOX_UNSUPPORTED_LANGUAGE, SANDBOX_PROFILE_NOT_FOUND, SANDBOX_PROFILE_ALREADY_EXISTS
+            y SANDBOX_PROFILE_IN_USE, field en SANDBOX_PROFILE_INVALID, targetId en
+            SANDBOX_PIPELINE_TARGET_NOT_FOUND, SANDBOX_PIPELINE_TARGET_DEFAULT_PROTECTED y
+            SANDBOX_PIPELINE_TARGET_IN_USE, kind en SANDBOX_PIPELINE_TARGET_KIND_UNSUPPORTED, executionId en
+            SANDBOX_EXECUTION_NOT_FOUND y SANDBOX_EXECUTION_NOT_REGRADABLE, dryRunId en SANDBOX_DRY_RUN_NOT_FOUND, field y suite_id (cuando se
+            saben) en el 422 del dry-run (SANDBOX_UNSUPPORTED_LANGUAGE y SANDBOX_INVALID_GRADING_CONFIG),
+            errorCount en el 422 SANDBOX_INVALID_GRADING_CONFIG de POST /grading/config/validate, field
+            y max_bytes o max_length en su VALIDATION_ERROR, jobId en los errores de un
+            job de corrección, max en SANDBOX_RESULT_TOO_LARGE, dependency en SERVICE_UNAVAILABLE, method (y
+            allowed) en METHOD_NOT_ALLOWED. Objeto vacío si no hay datos.
+        errors:
+          type: array
+          description: >-
+            Un elemento por campo inválido en un error de validación (VALIDATION_ERROR) y, en el 422
+            SANDBOX_INVALID_GRADING_CONFIG de POST /grading/config/validate, un elemento por error del
+            grading.yml (hasta 50); vacío en cualquier otro error.
+          items:
+            $ref: '#/components/schemas/FieldViolation'
+        timestamp:
+          type: string
+          format: date-time
+          description: Instante del error en UTC, en segundos enteros (por ejemplo 2026-10-12T15:04:05Z).
+      description: >-
+        Problem Details conforme a RFC 9457 con el contrato común de errores de la plataforma (issue
+        #287). code es el único identificador estable: catálogo cerrado, igual a ErrorCode (un test lo
+        verifica), con prefijo SANDBOX_ en los códigos de negocio y los genéricos compartidos para la
+        capa HTTP. JOB_NOT_READY es la única excepción al prefijo: el grader-agent compara ese valor.
+        Ningún código se renombra ni se reutiliza. Los códigos del bundle `files[]` se retiraron con
+        ese camino (issue 205); LIMITS_OUT_OF_RANGE, UNKNOWN_SUITE_VERSION y EXECUTION_NOT_CANCELABLE,
+        que nunca se emitieron, salieron del catálogo con el issue #287.
+    FieldViolation:
+      type: object
+      required:
+        - field
+        - code
+        - params
+      properties:
+        field:
+          type: string
+          description: >-
+            Nombre del campo como lo escribió el cliente: la ruta JSON (profile_id, source.repo) o el
+            nombre del header (Idempotency-Key). En el 422 de POST /grading/config/validate, la ruta en el
+            grading.yml (grading_config, profile, limits.timeoutSec, suites, suites[1].points,
+            suites[0].select.classes), con el índice de suite de base 0. Nunca se devuelve el valor recibido.
+        code:
+          type: string
+          enum:
+            - VALIDATION_REQUIRED
+            - VALIDATION_TOO_SHORT
+            - VALIDATION_TOO_LONG
+            - VALIDATION_INVALID_FORMAT
+            - VALIDATION_INVALID_VALUE
+        params:
+          type: object
+          additionalProperties: true
+          description: >-
+            Cotas de la restricción (max, min); vacío si no tiene. En el 422 de POST
+            /grading/config/validate lleva siempre rule, la regla del Sandbox por la que traduce el
+            front: YAML_SYNTAX, REQUIRED, INVALID_FORMAT, TOO_LONG, UNKNOWN_KEY,
+            UNSUPPORTED_SCHEMA_VERSION, UNSUPPORTED_PROFILE, NON_POSITIVE, LIMIT_EXCEEDED, LIMIT_BELOW_MINIMUM, UNKNOWN_SCORING,
+            UNKNOWN_VISIBILITY, DUPLICATE_ID, ID_RETIRED, DUPLICATE_ENTRY, OVERLAP, METHODS_NEED_ONE_CLASS o
+            UNSPECIFIED (POINTS_SUM está deprecada y ya no se emite desde #722), con sus datos (max, min, actual, scope, allowed, supported, expected,
+            otherSuiteIndex, line, column). La tabla está en 06-api.md §2.10.
+    ExecutionCompletedPlatformEnvelope:
+      type: object
+      description: >-
+        Sobre de plataforma con seis campos base y organization_id opcional para la emisión de eventos
+        ExecutionCompleted en Kafka. Reemplaza el sobre CloudEvents 1.0 solo en el mensaje efectivamente
+        enviado a Kafka; la fila interna de outbox sigue almacenando el evento en formato CloudEvents
+        (camelCase). Las claves del mensaje van en snake_case (issue 273).
+      required:
+        - event_id
+        - event_type
+        - event_version
+        - timestamp
+        - producer
+        - payload
+      properties:
+        event_id:
+          type: string
+          description: >-
+            Identificador del evento origen (UUID). Coincide con el id almacenado en la fila de outbox,
+            de modo que un reintento de publicación de la misma fila conserva el mismo event_id.
+        event_type:
+          type: string
+          const: "EXECUTION_COMPLETED"
+        event_version:
+          type: integer
+          const: 1
+        timestamp:
+          type: string
+          format: date-time
+        producer:
+          type: string
+          description: Identificador del servicio productor (app.kafka.producer-id).
+          example: "tema-06-sandbox-service"
+        organization_id:
+          type: string
+          format: uuid
+          description: Organización persistida de la ejecución; ausente solo en mensajes legacy sin contexto.
+        payload:
+          $ref: '#/components/schemas/ExecutionCompletedData'
+    ExecutionCompletedData:
+      type: object
+      description: Datos específicos del evento ExecutionCompleted (sin reportes pesados, CA2). Permite extensión hacia adelante.
+      required:
+        - execution_id
+        - idempotency_key
+        - student_id
+        - course_id
+        - status
+      properties:
+        execution_id:
+          type: string
+          description: Identificador de la ejecución (coincide con la clave del mensaje en Kafka, CA1).
+        idempotency_key:
+          type: string
+          description: Clave de idempotencia del envío original (header Idempotency-Key).
+        student_id:
+          type: string
+          description: Identificador del alumno que realizó la entrega.
+        course_id:
+          type: string
+          description: Identificador del curso asociado a la entrega.
+        organization_id:
+          type: string
+          format: uuid
+          description: Organización persistida de la ejecución; ausente solo en mensajes legacy sin contexto.
+        status:
+          type: string
+          enum:
+            - COMPLETED
+            - TIMEOUT
+            - MEMORY_LIMIT
+            - INTERNAL_ERROR
+        profile_id:
+          $ref: '#/components/schemas/ProfileId'
+        finished_at:
+          type: string
+          format: date-time
+        attempt_id:
+          type: string
+          minLength: 1
+          description: >-
+            Intento de G05 al que corresponde la corrección. Solo en el camino repo + sha (HU-7.1-T2); viaja junto con sha.
+        sha:
+          type: string
+          pattern: '^[0-9a-f]{40}$'
+          description: >-
+            Commit corregido del código del alumno (no el de los tests): 40 hexadecimales en minúscula. Solo en el camino repo + sha; viaja junto con attempt_id.
+        score:
+          $ref: '#/components/schemas/ExecutionScore'
+        run_number:
+          type: integer
+          minimum: 0
+          description: >-
+            Corrida que cerró: 0 la original, N la N-ésima re-corrida; el consumidor deduplica por
+            execution_id + run_number (HU-12.2-T3, D57).
+        outcome:
+          type: string
+          enum:
+            - GRADED
+            - NOT_APPLICABLE
+            - ERROR
+          description: >-
+            GRADED cuando hay score, ERROR con INTERNAL_ERROR; se omite sin puntaje ni falla.
+            NOT_APPLICABLE está reservado y todavía no se emite (HU-12.2-T3, D51).
+      dependentRequired:
+        attempt_id: [sha]
+        sha: [attempt_id]
+        score: [attempt_id, sha]
+    ExecutionScore:
+      type: object
+      description: >-
+        Puntaje de los tests del Sandbox. Solo en el camino repo + sha, y puede faltar aunque vengan attemptId y sha: una falla de infraestructura no tiene puntaje (nunca es nota cero). Es la nota de los tests, no necesariamente la final. Hasta 2 decimales; earned nunca supera max.
+      required:
+        - earned
+        - max
+      properties:
+        earned:
+          type: number
+          minimum: 0
+          description: Puntos obtenidos, entre 0 y max.
+        max:
+          type: number
+          exclusiveMinimum: 0
+          description: Puntos posibles.
+    GradingProfilesResponse:
+      type: object
+      additionalProperties: false
+      description: Listado de perfiles de corrección activos (HU-8.1-T4).
+      required:
+        - profiles
+      properties:
+        profiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/GradingProfile'
+      example:
+        profiles:
+          - id: java21-junit
+            display_name: Java 21 + JUnit 5
+            image: ghcr.io/lautarogperez/ms-sandbox-java21-runner@sha256:5accafed554b9e1dc3a8e88c3fdc935a2d3c3dbad90fdefdf494950571cccc65
+            desktop_toolchain_image: null
+            card_types:
+              - id: methods
+                label: Métodos específicos de una clase
+                selectors:
+                  - field: classes
+                    label: Clase
+                    format: java-binary-name
+                    min: 1
+                    max: 1
+                  - field: methods
+                    label: Métodos
+                    format: java-identifier
+                    min: 1
+                    max: 100
+              - id: class
+                label: Clase completa
+                selectors:
+                  - field: classes
+                    label: Clase
+                    format: java-binary-name
+                    min: 1
+                    max: 1
+            limits:
+              min_timeout_sec: 5
+              default_timeout_sec: 120
+              max_timeout_sec: 120
+              timeout_options_sec: [10, 20, 30, 60, 120]
+              min_memory_mb: 256
+              default_memory_mb: 1024
+              max_memory_mb: 1024
+              memory_options_mb: [256, 512, 1024]
+    ToolsResponse:
+      type: object
+      additionalProperties: false
+      description: Catálogo de herramientas predefinidas (HU-12.3-T4).
+      required:
+        - tools
+      properties:
+        tools:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolResponse'
+      example:
+        tools:
+          - id: pmd
+            version: 2.0.0
+            name: Clases sobrecargadas
+            description: Evalúa si las clases tienen demasiadas responsabilidades midiendo la cantidad de métodos y líneas de código.
+            supported_languages:
+              - java
+            parameters:
+              - name: max_methods
+                display_name: Límite de métodos
+                type: integer
+                description: Cantidad máxima de métodos permitidos por clase
+                min: 1
+                max: 1000
+                default_value: 20
+              - name: max_class_lines
+                display_name: Límite de líneas de clase
+                type: integer
+                description: Cantidad máxima de líneas de código permitidas en el cuerpo de una clase
+                min: 1
+                max: 100000
+                default_value: 300
+    ToolResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - version
+        - name
+        - description
+        - supported_languages
+        - parameters
+      properties:
+        id:
+          type: string
+        version:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        supported_languages:
+          type: array
+          items:
+            type: string
+        parameters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolParameterResponse'
+    ToolParameterResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - display_name
+        - type
+        - description
+        - min
+        - max
+        - default_value
+      properties:
+        name:
+          type: string
+        display_name:
+          type: string
+        type:
+          type: string
+        description:
+          type: string
+        min:
+          type: integer
+          format: int64
+        max:
+          type: integer
+          format: int64
+        default_value:
+          type: integer
+          format: int64
+    ValidateToolRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tool
+        - language
+      properties:
+        tool:
+          type: string
+          description: Identificador de la herramienta (también acepta tool_id).
+        language:
+          type: string
+          description: Lenguaje de la entrega a validar.
+        version:
+          type: string
+          description: Versión requerida; opcional.
+        parameters:
+          type: object
+          additionalProperties: true
+          description: Parámetros de configuración de la herramienta; opcional.
+      example:
+        tool: pmd
+        version: 2.0.0
+        language: java
+        parameters:
+          max_methods: 20
+          max_class_lines: 300
+    ValidateToolResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - valid
+        - errors
+      properties:
+        valid:
+          type: boolean
+          description: True cuando la configuración cumple todas las validaciones.
+        errors:
+          type: array
+          items:
+            type: string
+          description: Lista de mensajes de error cuando valid es false; vacía cuando es true.
+      example:
+        valid: true
+        errors: []
+    GradingProfile:
+      type: object
+      additionalProperties: false
+      description: Perfil de corrección activo disponible para configurar desafíos docentes.
+      required:
+        - id
+        - display_name
+        - image
+        - desktop_toolchain_image
+        - card_types
+        - limits
+      properties:
+        id:
+          type: string
+          description: Identificador único del perfil.
+        display_name:
+          type: string
+          description: Nombre legible del perfil para la interfaz de usuario.
+        image:
+          type: string
+          description: Imagen OCI del runner de corrección fijada por digest sha256.
+        desktop_toolchain_image:
+          type: [string, "null"]
+          description: Imagen opcional de toolchain de escritorio; null si no aplica.
+        card_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardType'
+        limits:
+          $ref: '#/components/schemas/ProfileLimits'
+    CardType:
+      type: object
+      additionalProperties: false
+      description: Tipo de tarjeta de prueba soportada por el perfil.
+      required:
+        - id
+        - label
+        - selectors
+      properties:
+        id:
+          type: string
+          description: Identificador del tipo de tarjeta (ej. methods, class).
+        label:
+          type: string
+          description: Etiqueta descriptiva para la interfaz de usuario.
+        selectors:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardSelector'
+    CardSelector:
+      type: object
+      additionalProperties: false
+      description: Selector de configuración para el tipo de tarjeta.
+      required:
+        - field
+        - label
+        - format
+        - min
+        - max
+      properties:
+        field:
+          type: string
+          description: Nombre del campo de selección (ej. classes, methods).
+        label:
+          type: string
+          description: Etiqueta descriptiva para la UI.
+        format:
+          type: string
+          description: Regla de validación o formato esperado (java-binary-name, java-identifier, vitest-test-file, vitest-test-name, dotnet-type-name o dotnet-method-name). El prefijo es la familia y un perfil usa una sola.
+        min:
+          type: integer
+          minimum: 0
+          description: Cantidad mínima de elementos requeridos.
+        max:
+          type: integer
+          minimum: 1
+          description: Cantidad máxima de elementos permitidos.
+    ProfileLimits:
+      type: object
+      additionalProperties: false
+      description: Opciones y límites de recursos configurables del perfil.
+      required:
+        - min_timeout_sec
+        - min_memory_mb
+        - default_timeout_sec
+        - max_timeout_sec
+        - timeout_options_sec
+        - default_memory_mb
+        - max_memory_mb
+        - memory_options_mb
+      properties:
+        min_timeout_sec:
+          type: integer
+          minimum: 1
+          description: Timeout mínimo en segundos que puede pedir un grading.yml con este perfil; por debajo la suite se mata antes de terminar y el Sandbox rechaza la configuración (LIMIT_BELOW_MINIMUM).
+        min_memory_mb:
+          type: integer
+          minimum: 256
+          description: Memoria mínima en megabytes que puede pedir un grading.yml con este perfil. Nunca supera la memoria por defecto ni las opciones lo contienen por debajo.
+        default_timeout_sec:
+          type: integer
+          minimum: 1
+          description: Timeout por defecto en segundos.
+        max_timeout_sec:
+          type: integer
+          minimum: 1
+          description: Timeout máximo permitido en segundos.
+        timeout_options_sec:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          description: Opciones permitidas de timeout en segundos.
+        default_memory_mb:
+          type: integer
+          minimum: 256
+          description: Memoria RAM por defecto en megabytes.
+        max_memory_mb:
+          type: integer
+          minimum: 256
+          description: Memoria RAM máxima permitida en megabytes.
+        memory_options_mb:
+          type: array
+          items:
+            type: integer
+            minimum: 256
+          description: Opciones permitidas de memoria en megabytes.
+    GradingProfilesAdminResponse:
+      type: object
+      additionalProperties: false
+      description: Listado de perfiles de corrección con atributos administrativos completos (HU-8.2-T1).
+      required:
+        - profiles
+      properties:
+        profiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/GradingProfileAdmin'
+    GradingProfileAdmin:
+      type: object
+      additionalProperties: false
+      description: Representación administrativa completa de un perfil de corrección del catálogo (HU-8.2-T1).
+      required:
+        - id
+        - display_name
+        - active
+        - image
+        - desktop_toolchain_image
+        - cpus
+        - pids
+        - card_types
+        - limits
+      properties:
+        id:
+          type: string
+          description: Identificador canónico del perfil (ej. java21-junit).
+          example: java21-junit
+        display_name:
+          type: string
+          description: Nombre descriptivo para interfaces docentes.
+          example: Java 21 + JUnit 5
+        active:
+          type: boolean
+          description: Indica si el perfil está habilitado para nuevas configuraciones y ejecuciones.
+          example: true
+        image:
+          type: string
+          description: Imagen OCI del runner de corrección fijada por digest sha256.
+          example: ghcr.io/lautarogperez/ms-sandbox-java21-runner@sha256:5accafed554b9e1dc3a8e88c3fdc935a2d3c3dbad90fdefdf494950571cccc65
+        desktop_toolchain_image:
+          type: [string, "null"]
+          description: Imagen opcional de la toolchain de escritorio del alumno (CON-402); null si no aplica.
+          example: null
+        cpus:
+          type: number
+          description: Cuota de CPU asignada al contenedor del runner.
+          example: 2
+        pids:
+          type: integer
+          description: Límite de procesos concurrentes.
+          example: 512
+        card_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardType'
+        limits:
+          $ref: '#/components/schemas/ProfileLimits'
+        tool_version:
+          type: [string, "null"]
+          description: Versión de la herramienta que trae la imagen (el VERSION de la imagen); null si el perfil no la declara.
+          example: 1.2.2
+    CreateGradingProfileRequest:
+      type: object
+      additionalProperties: false
+      description: Cuerpo de solicitud para dar de alta un perfil de corrección en el catálogo (HU-8.2-T1).
+      required:
+        - id
+        - display_name
+        - image
+        - cpus
+        - pids
+        - default_timeout_sec
+        - default_memory_mb
+        - max_timeout_sec
+        - max_memory_mb
+        - timeout_options_sec
+        - memory_options_mb
+        - card_types
+      properties:
+        id:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]*$'
+          maxLength: 50
+          description: Identificador canónico del perfil.
+          example: java21-junit
+        display_name:
+          type: string
+          maxLength: 100
+          description: Nombre descriptivo para interfaces docentes.
+          example: Java 21 + JUnit 5
+        image:
+          type: string
+          maxLength: 300
+          description: Imagen OCI del runner de corrección fijada por digest sha256.
+          example: ghcr.io/lautarogperez/ms-sandbox-java21-runner@sha256:5accafed554b9e1dc3a8e88c3fdc935a2d3c3dbad90fdefdf494950571cccc65
+        desktop_toolchain_image:
+          type: [string, "null"]
+          maxLength: 300
+          description: Imagen opcional de la toolchain de escritorio del alumno (CON-402); fijada por digest sha256 si se especifica.
+          example: null
+        cpus:
+          type: number
+          minimum: 0.01
+          maximum: 1024
+          description: Asignación de CPU para el contenedor del runner.
+          example: 2
+        pids:
+          type: integer
+          minimum: 1
+          maximum: 1048576
+          description: Límite de procesos concurrentes para el contenedor.
+          example: 512
+        min_timeout_sec:
+          type: integer
+          minimum: 1
+          maximum: 3600
+          description: Timeout mínimo permitido en segundos (opcional). Debe ser menor o igual a default_timeout_sec y ninguna opción de timeout_options_sec puede ser menor. Omitido, el alta usa el piso global (1) y la modificación conserva el guardado.
+          example: 5
+        min_memory_mb:
+          type: integer
+          minimum: 256
+          maximum: 65536
+          description: Memoria mínima permitida en megabytes (opcional). Debe ser menor o igual a default_memory_mb y ninguna opción de memory_options_mb puede ser menor. Omitido, el alta usa el piso global (256) y la modificación conserva el guardado.
+          example: 256
+        default_timeout_sec:
+          type: integer
+          minimum: 1
+          maximum: 3600
+          description: Tiempo límite de ejecución por defecto en segundos.
+          example: 120
+        default_memory_mb:
+          type: integer
+          minimum: 256
+          maximum: 65536
+          description: Memoria RAM por defecto en megabytes.
+          example: 1024
+        max_timeout_sec:
+          type: integer
+          minimum: 1
+          maximum: 3600
+          description: Tiempo límite máximo permitido en segundos.
+          example: 120
+        max_memory_mb:
+          type: integer
+          minimum: 256
+          maximum: 65536
+          description: Memoria RAM máxima permitida en megabytes.
+          example: 1024
+        timeout_options_sec:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 3600
+          description: Lista de opciones de timeout en segundos, ordenada ascendente y conteniendo default_timeout_sec.
+          example: [10, 20, 30, 60, 120]
+        memory_options_mb:
+          type: array
+          items:
+            type: integer
+            minimum: 256
+            maximum: 65536
+          description: Lista de opciones de memoria en megabytes, ordenada ascendente y conteniendo default_memory_mb.
+          example: [256, 512, 1024]
+        card_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardType'
+          description: Lista de tipos de tarjetas de prueba soportadas por el perfil.
+        active:
+          type: boolean
+          description: Indica si el perfil nace activo (opcional, por defecto false).
+          example: false
+        tool_version:
+          type: string
+          maxLength: 50
+          pattern: '\S'
+          description: Versión de la herramienta que trae la imagen (el VERSION de la imagen), opcional. No puede ser vacía ni solo espacios. Se congela junto con la imagen y los límites al aceptar cada evaluación (D66).
+          example: 1.2.2
+    UpdateGradingProfileRequest:
+      type: object
+      additionalProperties: false
+      description: Cuerpo de solicitud para modificar un perfil de corrección existente (HU-8.2-T1).
+      required:
+        - display_name
+        - image
+        - cpus
+        - pids
+        - default_timeout_sec
+        - default_memory_mb
+        - max_timeout_sec
+        - max_memory_mb
+        - timeout_options_sec
+        - memory_options_mb
+        - card_types
+      properties:
+        display_name:
+          type: string
+          maxLength: 100
+          description: Nombre descriptivo para interfaces docentes.
+          example: Java 21 + JUnit 5
+        image:
+          type: string
+          maxLength: 300
+          description: Imagen OCI del runner de corrección fijada por digest sha256.
+          example: ghcr.io/lautarogperez/ms-sandbox-java21-runner@sha256:5accafed554b9e1dc3a8e88c3fdc935a2d3c3dbad90fdefdf494950571cccc65
+        desktop_toolchain_image:
+          type: [string, "null"]
+          maxLength: 300
+          description: Imagen opcional de la toolchain de escritorio del alumno (CON-402); fijada por digest sha256 si se especifica.
+          example: null
+        cpus:
+          type: number
+          minimum: 0.01
+          maximum: 1024
+          description: Asignación de CPU para el contenedor del runner.
+          example: 2
+        pids:
+          type: integer
+          minimum: 1
+          maximum: 1048576
+          description: Límite de procesos concurrentes para el contenedor.
+          example: 512
+        min_timeout_sec:
+          type: integer
+          minimum: 1
+          maximum: 3600
+          description: Timeout mínimo permitido en segundos (opcional). Debe ser menor o igual a default_timeout_sec y ninguna opción de timeout_options_sec puede ser menor. Omitido, el alta usa el piso global (1) y la modificación conserva el guardado.
+          example: 5
+        min_memory_mb:
+          type: integer
+          minimum: 256
+          maximum: 65536
+          description: Memoria mínima permitida en megabytes (opcional). Debe ser menor o igual a default_memory_mb y ninguna opción de memory_options_mb puede ser menor. Omitido, el alta usa el piso global (256) y la modificación conserva el guardado.
+          example: 256
+        default_timeout_sec:
+          type: integer
+          minimum: 1
+          maximum: 3600
+          description: Tiempo límite de ejecución por defecto en segundos.
+          example: 120
+        default_memory_mb:
+          type: integer
+          minimum: 256
+          maximum: 65536
+          description: Memoria RAM por defecto en megabytes.
+          example: 1024
+        max_timeout_sec:
+          type: integer
+          minimum: 1
+          maximum: 3600
+          description: Tiempo límite máximo permitido en segundos.
+          example: 120
+        max_memory_mb:
+          type: integer
+          minimum: 256
+          maximum: 65536
+          description: Memoria RAM máxima permitida en megabytes.
+          example: 1024
+        timeout_options_sec:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 3600
+          description: Lista de opciones de timeout seleccionables en segundos.
+          example: [10, 20, 30, 60, 120]
+        memory_options_mb:
+          type: array
+          items:
+            type: integer
+            minimum: 256
+            maximum: 65536
+          description: Lista de opciones de memoria seleccionables en megabytes.
+          example: [256, 512, 1024]
+        card_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardType'
+          description: Lista de tipos de tarjetas de prueba soportadas por el perfil.
+        tool_version:
+          type: string
+          maxLength: 50
+          pattern: '\S'
+          description: Versión de la herramienta que trae la imagen (el VERSION de la imagen), opcional. Si se omite, el perfil conserva la versión guardada mientras la image no cambie; si la image cambia y se omite, la versión guardada pasa a null. Una versión enviada siempre se guarda. No puede ser vacía ni solo espacios.
+          example: 1.2.2
+    PipelineTargetList:
+      type: object
+      additionalProperties: false
+      description: Listado de destinos de ejecución para administración (HU-10.1-T2).
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineTarget'
+    PipelineTarget:
+      type: object
+      additionalProperties: false
+      description: >-
+        Representación administrativa de un destino de ejecución (`pipeline_target`, HU-10.1-T2).
+        Expone `credential_ref` (referencia simbólica `env:<NOMBRE_VAR>`) y `credential_configured` (booleano),
+        pero jamás incluye el valor secreto resuelto.
+      required:
+        - id
+        - name
+        - kind
+        - repo
+        - workflow
+        - ref
+        - credential_ref
+        - credential_configured
+        - active
+        - is_default
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Identificador numérico del destino.
+          example: 1
+        name:
+          type: string
+          maxLength: 100
+          description: Nombre descriptivo único (sin distinguir mayúsculas/minúsculas).
+          example: GitHub Actions (default)
+        kind:
+          type: string
+          enum:
+            - GITHUB_ACTIONS
+            - JENKINS
+          description: >-
+            Tipo de motor de ejecución (GITHUB_ACTIONS o JENKINS). En JENKINS, `base_url` es el controlador,
+            `workflow` el job y `ref` vale `-`.
+          example: GITHUB_ACTIONS
+        repo:
+          type: string
+          maxLength: 200
+          pattern: '^(?!\.\.?/)[A-Za-z0-9._-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+          description: Repositorio de GitHub como `owner/repo`, sin segmentos `.` ni `..`.
+          example: usuario-demo/tpi-grading-pipeline
+        workflow:
+          type: string
+          maxLength: 200
+          description: Nombre del archivo de workflow terminado en `.yml` o `.yaml`.
+          example: grade.yml
+        ref:
+          type: string
+          maxLength: 100
+          pattern: '^[A-Za-z0-9._/-]+$'
+          description: Rama o referencia sin prefijo `refs/`.
+          example: main
+        base_url:
+          type: [string, "null"]
+          maxLength: 300
+          description: URL base del servidor Jenkins (`null` en GITHUB_ACTIONS).
+          example: null
+        credential_ref:
+          type: string
+          maxLength: 100
+          pattern: '^env:[A-Z][A-Z0-9_]{2,63}$'
+          description: >-
+            Referencia simbólica a la variable de entorno que contiene la credencial de despacho
+            (ej. `env:GITHUB_ACTIONS_TOKEN`). Su nombre debe empezar con un prefijo de
+            `app.pipeline-targets.allowed-credential-prefixes`.
+          example: env:GITHUB_ACTIONS_TOKEN
+        credential_configured:
+          type: boolean
+          description: >-
+            Indica si la variable de entorno referenciada por `credential_ref` existe y no está en blanco en el
+            proceso (`CredentialResolver.isConfigured`).
+          example: true
+        oidc_repository_id:
+          type: [string, "null"]
+          maxLength: 20
+          pattern: '^[0-9]{1,20}$'
+          description: >-
+            `repository_id` numérico de GitHub informativo. Mientras haya un único repositorio de confianza, solo
+            puede ser `null` o repetir `app.security.oidc.expected-repository-id` (issue #550); el validador OIDC
+            no lo lee.
+          example: null
+        oidc_repository_owner_id:
+          type: [string, "null"]
+          maxLength: 20
+          pattern: '^[0-9]{1,20}$'
+          description: >-
+            `repository_owner_id` numérico de GitHub informativo. Mientras haya un único repositorio de confianza,
+            solo puede ser `null` o repetir `app.security.oidc.expected-repository-owner-id` (issue #550); el
+            validador OIDC no lo lee.
+          example: null
+        active:
+          type: boolean
+          description: Indica si el destino está activo.
+          example: true
+        is_default:
+          type: boolean
+          description: Indica si este destino es el único destino por defecto (`uq_pipeline_target_default`).
+          example: true
+        created_at:
+          type: string
+          format: date-time
+          description: Marca temporal UTC de creación.
+        updated_at:
+          type: string
+          format: date-time
+          description: Marca temporal UTC de última modificación.
+    PipelineTargetCreate:
+      type: object
+      additionalProperties: false
+      description: Cuerpo de solicitud para dar de alta un destino de ejecución (HU-10.1-T2).
+      required:
+        - name
+        - kind
+        - repo
+        - workflow
+        - credential_ref
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Nombre descriptivo único (sin distinguir mayúsculas/minúsculas).
+        kind:
+          type: string
+          enum:
+            - GITHUB_ACTIONS
+            - JENKINS
+          description: >-
+            Tipo de motor de ejecución. Con JENKINS, `repo` puede omitirse (solo admite `jenkins/jenkins`),
+            `base_url` (https) y `workflow` (nombre completo del job) son obligatorios, `ref` se fija en `-` y
+            `credential_ref` apunta a un secreto `<usuario>:<api-token>`.
+        repo:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: '^(?!\.\.?/)[A-Za-z0-9._-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+          description: Repositorio `owner/repo`, sin segmentos `.` ni `..`.
+        workflow:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Archivo de workflow terminado en `.yml` o `.yaml`.
+        ref:
+          type: [string, "null"]
+          maxLength: 100
+          pattern: '^[A-Za-z0-9._/-]+$'
+          description: Rama o referencia sin prefijo `refs/` (por defecto `main` si se omite o es `null`).
+        base_url:
+          type: [string, "null"]
+          maxLength: 300
+          description: URL base del servidor Jenkins (`null` cuando `kind = GITHUB_ACTIONS`).
+        credential_ref:
+          type: string
+          maxLength: 100
+          pattern: '^env:[A-Z][A-Z0-9_]{2,63}$'
+          description: >-
+            Referencia simbólica `env:<NOMBRE_VAR>` cuyo nombre comience con un prefijo permitido en
+            `app.pipeline-targets.allowed-credential-prefixes`.
+        oidc_repository_id:
+          type: [string, "null"]
+          maxLength: 20
+          pattern: '^[0-9]{1,20}$'
+          description: >-
+            Identificador numérico `repository_id` opcional. En un destino GITHUB_ACTIONS, si se informa debe
+            coincidir con `app.security.oidc.expected-repository-id`; si no, 422 SANDBOX_PIPELINE_TARGET_INVALID.
+        oidc_repository_owner_id:
+          type: [string, "null"]
+          maxLength: 20
+          pattern: '^[0-9]{1,20}$'
+          description: >-
+            Identificador numérico `repository_owner_id` opcional. En un destino GITHUB_ACTIONS, si se informa debe
+            coincidir con `app.security.oidc.expected-repository-owner-id`; si no, 422
+            SANDBOX_PIPELINE_TARGET_INVALID.
+        active:
+          type: [boolean, "null"]
+          description: Si se omite o es `null`, toma por defecto `true`.
+    PipelineTargetUpdate:
+      type: object
+      additionalProperties: false
+      description: >-
+        Cuerpo de solicitud para modificar un destino de ejecución existente (HU-10.1-T2). No incluye `kind`
+        (inmutable) y exige `active`.
+      required:
+        - name
+        - repo
+        - workflow
+        - credential_ref
+        - active
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Nombre descriptivo único (sin distinguir mayúsculas/minúsculas).
+        repo:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: '^(?!\.\.?/)[A-Za-z0-9._-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+          description: Repositorio `owner/repo`, sin segmentos `.` ni `..`.
+        workflow:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Archivo de workflow terminado en `.yml` o `.yaml`.
+        ref:
+          type: [string, "null"]
+          maxLength: 100
+          pattern: '^[A-Za-z0-9._/-]+$'
+          description: Rama o referencia sin prefijo `refs/` (por defecto `main` si se omite o es `null`).
+        base_url:
+          type: [string, "null"]
+          maxLength: 300
+          description: URL base del servidor Jenkins (`null` en destinos GITHUB_ACTIONS).
+        credential_ref:
+          type: string
+          maxLength: 100
+          pattern: '^env:[A-Z][A-Z0-9_]{2,63}$'
+          description: >-
+            Referencia simbólica `env:<NOMBRE_VAR>` cuyo nombre comience con un prefijo permitido en
+            `app.pipeline-targets.allowed-credential-prefixes`.
+        oidc_repository_id:
+          type: [string, "null"]
+          maxLength: 20
+          pattern: '^[0-9]{1,20}$'
+          description: >-
+            Identificador numérico `repository_id` opcional. En un destino GITHUB_ACTIONS, si se informa debe
+            coincidir con `app.security.oidc.expected-repository-id`; si no, 422 SANDBOX_PIPELINE_TARGET_INVALID.
+        oidc_repository_owner_id:
+          type: [string, "null"]
+          maxLength: 20
+          pattern: '^[0-9]{1,20}$'
+          description: >-
+            Identificador numérico `repository_owner_id` opcional. En un destino GITHUB_ACTIONS, si se informa debe
+            coincidir con `app.security.oidc.expected-repository-owner-id`; si no, 422
+            SANDBOX_PIPELINE_TARGET_INVALID.
+        active:
+          type: boolean
+          description: Estado activo del destino (no puede pasarse a `false` si el destino es `is_default=true`).
+    TargetAssignmentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tests_repo
+        - tests_path
+      properties:
+        tests_repo:
+          type: string
+          maxLength: 200
+          pattern: '^(?!\.\.?/)[A-Za-z0-9._-]+/(?!\.\.?$)[A-Za-z0-9._-]+$'
+          description: Repositorio de los tests privados en formato `owner/repo`.
+        tests_path:
+          type: string
+          maxLength: 256
+          pattern: '^(?!.*\.\.)(?!(?:.*/)?\.(?:/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$'
+          description: Ruta relativa dentro del repositorio de tests donde reside `grading.yml`.
+        target_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: >-
+            Identificador del pipeline target a asignar. Si es null, se elimina la asignación
+            explícita del desafío y se revierte al destino por defecto.
+    TargetAssignmentResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - tests_repo
+        - tests_path
+        - available_targets
+        - effective_target_id
+        - locked
+      properties:
+        tests_repo:
+          type: string
+          maxLength: 200
+          description: Repositorio de los tests privados en formato `owner/repo`.
+        tests_path:
+          type: string
+          maxLength: 256
+          description: Ruta relativa del archivo `grading.yml` en el repositorio de tests.
+        available_targets:
+          type: array
+          description: Destinos de ejecución disponibles ordenados por identificador ascendente.
+          items:
+            $ref: '#/components/schemas/TargetOptionResponse'
+        assigned_target_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: Identificador del destino asignado explícitamente, o null si rige el predeterminado.
+        effective_target_id:
+          type: integer
+          format: int64
+          description: Identificador del destino efectivo con el que se despacharán las correcciones.
+        locked:
+          type: boolean
+          description: Indica si la asignación está bloqueada por la existencia de entregas reales.
+        lock_reason:
+          type: string
+          nullable: true
+          enum:
+            - EXISTING_REAL_SUBMISSIONS
+          description: Motivo de bloqueo cuando locked es true, o null cuando permanece desbloqueado.
+    TargetOptionResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - kind
+        - is_default
+        - active
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Identificador del destino de ejecución.
+        name:
+          type: string
+          description: Nombre legible del destino.
+        kind:
+          type: string
+          description: Tipo de ejecutor del pipeline (ej. GITHUB_ACTIONS, JENKINS).
+        is_default:
+          type: boolean
+          description: Indica si es el destino configurado por defecto.
+        active:
+          type: boolean
+          description: Indica si el destino está actualmente activo para recibir nuevas asignaciones.
+
+    ChallengeStatisticsResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - tests_repo
+        - tests_path
+        - total_submissions
+        - completed_submissions
+        - graded_submissions
+        - approved_submissions
+        - results_scanned
+        - results_window
+        - most_failed_tests
+      properties:
+        tests_repo:
+          type: string
+          maxLength: 200
+          description: Repositorio de los tests privados en formato `owner/repo`.
+        tests_path:
+          type: string
+          maxLength: 256
+          description: Ruta relativa del archivo `grading.yml` en el repositorio de tests.
+        total_submissions:
+          type: integer
+          format: int64
+          description: Cantidad total de entregas reales del desafío, corregidas o no.
+        completed_submissions:
+          type: integer
+          format: int64
+          description: Cantidad de entregas reales cuyo job terminó en estado COMPLETED; es un conteo técnico, no un veredicto.
+        graded_submissions:
+          type: integer
+          format: int64
+          description: Cantidad de entregas reales que terminaron la corrección con puntaje. Es el denominador de `approval_rate`.
+        approved_submissions:
+          type: integer
+          format: int64
+          deprecated: true
+          description: >-
+            Obsoleto: el Sandbox no decide la aprobación, la decide el Motor; se mantiene por
+            compatibilidad y se retirará cuando se confirme que ningún servicio lo usa.
+        approval_rate:
+          type: number
+          nullable: true
+          deprecated: true
+          description: >-
+            Obsoleto: el Sandbox no decide la aprobación, la decide el Motor; se mantiene por
+            compatibilidad y se retirará cuando se confirme que ningún servicio lo usa.
+        average_score:
+          type: number
+          nullable: true
+          description: Puntaje técnico promedio (no es una nota) entre las entregas calificadas. Nulo si ninguna fue calificada.
+        results_scanned:
+          type: integer
+          format: int64
+          description: Cantidad de resultados leídos para armar `most_failed_tests`.
+        results_window:
+          type: integer
+          format: int64
+          description: Máximo de resultados que se leen (las entregas reales más recientes). Si `results_scanned` lo alcanza, el ranking cubre solo las entregas más recientes.
+        most_failed_tests:
+          type: array
+          description: Ranking de tests que más fallaron (`FAILED` o `ERROR`) dentro de los resultados leídos. `SKIPPED` y `NOT_RUN` no cuentan como falla.
+          items:
+            $ref: '#/components/schemas/FailedTestResponse'
+    FailedTestResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - class_name
+        - method_name
+        - suite
+        - failure_count
+      properties:
+        class_name:
+          type: string
+          description: Nombre de la clase que contiene el test.
+        method_name:
+          type: string
+          description: Nombre del método de test.
+        suite:
+          type: string
+          description: Identificador de la suite de corrección.
+        failure_count:
+          type: integer
+          format: int64
+          description: Cantidad de entregas en las que falló el test.
+    SqlOperationInput:
+      type: object
+      required: [schema_version, operation_id, operation, exercise_snapshot, response_snapshot, context_id, engine_version, material, limits]
+      properties:
+        schema_version: {type: integer, const: 1}
+        operation_id: {type: string, format: uuid}
+        operation: {type: string, enum: [CERTIFY, PREVIEW, GRADE]}
+        exercise_snapshot: {type: string, pattern: '^[0-9a-f]{64}$'}
+        response_snapshot: {type: string, pattern: '^[0-9a-f]{64}$'}
+        context_id: {type: string, minLength: 1, maxLength: 200}
+        engine_version: {type: string, const: h2-2.4.240-mssql-v1}
+        material:
+          type: object
+          description: SQL key; QUERY/DML/DDL. PREVIEW permits exactly one dataset and no reference. Authoritative service only.
+        answer: {type: [string, 'null'], maxLength: 20000, description: Frozen answer; required non-null for GRADE}
+        limits: {$ref: '#/components/schemas/SqlExecutionLimits'}
+    SqlExecutionLimits:
+      type: object
+      required: [statement_timeout_ms, dataset_timeout_ms, work_timeout_ms, max_rows, max_cells, max_value_chars]
+      properties:
+        statement_timeout_ms: {type: integer, minimum: 1, maximum: 30000}
+        dataset_timeout_ms:
+          type: integer
+          minimum: 1
+          maximum: 30000
+          description: Reference plus answer time on one dataset; must be at least statement_timeout_ms, otherwise 400.
+        work_timeout_ms: {type: integer, minimum: 1, maximum: 30000}
+        max_rows: {type: integer, minimum: 1, maximum: 20000}
+        max_cells: {type: integer, minimum: 1, maximum: 20000}
+        max_value_chars: {type: integer, minimum: 1, maximum: 20000}
+    SqlCancelVisible:
+      type: object
+      required: [context_id]
+      properties:
+        context_id: {type: string, minLength: 1, maxLength: 200}
+    SqlCapability:
+      type: object
+      properties:
+        enabled: {type: boolean}
+        available: {type: boolean}
+        engine_version: {type: string}
+    SqlOperationView:
+      type: object
+      properties:
+        operation_id: {type: string, format: uuid}
+        state: {type: string, enum: [QUEUED, RUNNING, COMPLETED, FAILED, CANCELLED]}
+        engine_version: {type: string}
+        runner_image: {type: string, description: Immutable admitted registry image digest}
+        attempts: {type: integer}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        result: {$ref: '#/components/schemas/SqlOperationResult'}
+    SqlOperationResult:
+      type: object
+      properties:
+        schema_version: {type: integer, const: 1}
+        operation_id: {type: string, format: uuid}
+        engine_version: {type: string}
+        exercise_snapshot: {type: string}
+        response_snapshot: {type: string}
+        status: {type: string, enum: [COMPLETED, REFERENCE_INVALID, POLICY_VIOLATION, LIMIT_EXCEEDED, INFRA_ERROR]}
+        body:
+          type: object
+          description: Closed purpose-specific evidence checked by SqlReportGuard; see versioned SQL migration contract. No hidden expected/actual rows.

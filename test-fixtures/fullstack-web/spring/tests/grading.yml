@@ -1,0 +1,15 @@
+# Fixture only: both stacks run in the java21-spring profile once the image is published; the test drives the agent
+# directly, with a locally built image, so the profile is not resolved here.
+schemaVersion: 1
+profile: java21-spring
+limits:
+  timeoutSec: 60
+  memoryMb: 512
+suites:
+  - id: greeting
+    name: Greeting
+    points: 100
+    visibility: score
+    select:
+      classes: [hidden.GreetingTest]
+    scoring: proportional

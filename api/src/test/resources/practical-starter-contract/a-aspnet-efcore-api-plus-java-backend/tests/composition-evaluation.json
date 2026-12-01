@@ -1,0 +1,25 @@
+{
+  "composition_version" : 2,
+  "selected_components" : [ "api", "java-backend" ],
+  "components" : [ {
+    "component_id" : "api",
+    "source_root" : "components/api",
+    "hidden_tests" : [ {
+      "id" : "students",
+      "task" : "test",
+      "path" : "tests/components/api/hidden/StudentQueryTests.cs"
+    } ]
+  }, {
+    "component_id" : "web",
+    "source_root" : "components/web",
+    "hidden_tests" : [ ]
+  }, {
+    "component_id" : "java-backend",
+    "source_root" : "components/java-backend",
+    "hidden_tests" : [ {
+      "id" : "starter",
+      "task" : "test",
+      "path" : "tests/components/java-backend/src/test/java/ar/edu/utn/hidden/JavaBackendStarterTest.java"
+    } ]
+  } ]
+}

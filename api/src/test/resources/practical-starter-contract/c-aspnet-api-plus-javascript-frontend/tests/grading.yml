@@ -1,0 +1,20 @@
+schemaVersion: 1
+profile: dotnet10-mstest
+suites:
+  - id: api
+    name: "Api"
+    points: 100
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [Exercise.Hidden.ServiceTests]
+  - id: javascript-frontend-starter
+    name: "javascript-frontend starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [tests/hidden/javascript-frontend-starter.test.js]
+suite_to_component:
+  api: api
+  javascript-frontend-starter: javascript-frontend

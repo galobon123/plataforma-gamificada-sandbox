@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+
+<!DOCTYPE suppressions PUBLIC
+        "-//Puppy Crawl//DTD Suppressions 1.1//EN"
+        "http://www.puppycrawl.com/dtds/suppressions_1_1.dtd">
+
+<suppressions>
+    <suppress files="[\\/]target[\\/]" checks="." />
+    <suppress files="[\\/]build[\\/]" checks="." />
+    <suppress files=".*[\\/]src[\\/](test)([^\\/]*)?[\\/]" checks="MagicNumber" />
+    <suppress files=".*[\\/]src[\\/](test)([^\\/]*)?[\\/]" checks="MultipleStringLiterals" />
+    <suppress files=".*[\\/]src[\\/](test)([^\\/]*)?[\\/]" checks="MissingJavadocMethod" />
+    <suppress files=".*[\\/]src[\\/](test)([^\\/]*)?[\\/]" checks="MissingJavadocType" />
+    <suppress files=".+Application\.java" checks="UncommentedMain" />
+    <suppress files=".*ExecutionCompletedData\.java" checks="ParameterNumber" />
+    <suppress files=".*ExecutionCompletedOutboxPublisher\.java" checks="ParameterNumber" />
+    <suppress files=".*ToolSnapshot\.java" checks="ParameterNumber|HiddenField" />
+    <!-- #725 PR-5b, PR-5c: the Spring @Bean wiring methods and the native-query repository method each take one
+         parameter per collaborator/column; both were already near the limit before this delivery's three
+         composition parameters, the same shape ExecutionCompletedData/-OutboxPublisher and ToolSnapshot are
+         suppressed for above. BuildGradingManifest.buildComponentManifest forwards the 8 resolved job limits/inputs
+         already calculated in build(). -->
+    <suppress files=".*PendingJobStepConfiguration\.java" checks="ParameterNumber" />
+    <suppress files=".*GradingJobRepository\.java" checks="ParameterNumber" />
+    <suppress files=".*GradingManifestConfiguration\.java" checks="ParameterNumber" />
+    <suppress files=".*BuildGradingManifest\.java" checks="ParameterNumber" />
+
+</suppressions>

@@ -1,0 +1,7 @@
+{
+  "profile_id" : "java21-spring",
+  "component_stacks" : {
+    "api" : "spring-boot",
+    "csharp-backend" : "aspnet-core"
+  }
+}

@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>ar.edu.utn.frc.tup.p4</groupId>
+        <artifactId>tpi-sandbox</artifactId>
+        <version>3.0.0</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>runner</artifactId>
+    <packaging>jar</packaging>
+    <name>runner</name>
+    <description>Runner de corrección: compila una vez y corre cada suite en su propia JVM dentro del contenedor aislado</description>
+
+    <dependencies>
+        <!--    Jackson 3: el resultado se genera con una librería, nunca a mano (HU-4.3-T7)    -->
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <!--    Lee el tar de los tests ocultos; la versión viene del pom raíz (Spring Boot 4.0.0 no administra
+                commons-compress) y el runner aplica su propia política sobre cada entrada    -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-compress</artifactId>
+            <version>${commons-compress.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!--    provided: the runner image already ships the JUnit Platform in /libs (console-standalone), so a
+                compile scope would leak the launcher into the runtime classpath of this module and, through the
+                runner dependency, into the grader-agent image (issue #561)    -->
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-launcher</artifactId>
+            <version>${junit.platform.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <version>${archunit.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+            </plugin>
+            <!--    Los fixtures son proyectos de ejemplo hostiles (System.exit, bucle infinito...): son datos del
+                    runner, nunca tests de este módulo, aunque alguien los deje compilados    -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>fixtures/**</exclude>
+                        <exclude>**/samples/**</exclude>
+                    </excludes>
+                    <classpathDependencyExcludes>
+                        <classpathDependencyExclude>org.junit.platform:junit-platform-launcher</classpathDependencyExclude>
+                    </classpathDependencyExcludes>
+                    <systemPropertyVariables>
+                        <runner.test.launcher.dir>${project.build.directory}/test-launcher</runner.test.launcher.dir>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+            <!--    The suite child that the tests spawn gets the classpath of the tests as its libraries, and the launcher is
+                    excluded from it (see above). It needs one aligned with the engines of the tests (the BOM's), not
+                    the image's 1.10.2, so it travels apart and only RunnerMainTest adds it to that classpath    -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>copy-test-launcher</id>
+                        <phase>generate-test-resources</phase>
+                        <goals>
+                            <goal>copy</goal>
+                        </goals>
+                        <configuration>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>org.junit.platform</groupId>
+                                    <artifactId>junit-platform-launcher</artifactId>
+                                    <version>${junit-jupiter.version}</version>
+                                    <outputDirectory>${project.build.directory}/test-launcher</outputDirectory>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-checkstyle-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-pmd-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

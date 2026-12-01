@@ -1,0 +1,14 @@
+# Register dotnet10-mstest with a published image digest before activation.
+schemaVersion: 1
+profile: dotnet10-mstest
+limits:
+  timeoutSec: 60
+  memoryMb: 512
+suites:
+  - id: addition
+    name: Addition
+    points: 100
+    visibility: score
+    select:
+      classes: [Exercise.Hidden.AdditionTests]
+    scoring: proportional

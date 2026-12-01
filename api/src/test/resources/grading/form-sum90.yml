@@ -1,0 +1,33 @@
+schemaVersion: 1
+profile: java21-junit
+limits:
+  timeoutSec: 20
+  memoryMb: 512
+suites:
+  - id: base-tests
+    name: "Casos Base y Conectividad Directa"
+    points: 30
+    scoring: proportional
+    select:
+      classes:
+        - ar.edu.utn.dijkstra.BasicDijkstraTest
+      methods:
+        - testCaminoDirectoDosNodos
+        - testGrafoLineaSimple
+  - id: complex-graphs
+    name: "Grafos Complejos y Ciclos"
+    points: 30
+    scoring: all_or_nothing
+    select:
+      classes:
+        - ar.edu.utn.dijkstra.ComplexGraphTest
+      methods:
+        - testGrafoConCiclosPonderados
+        - testGrafoDesconexoInfinito
+  - id: stress-suite
+    name: "Batería de Pruebas de Estrés y Rendimiento"
+    points: 30
+    scoring: proportional
+    select:
+      classes:
+        - ar.edu.utn.dijkstra.StressPerformanceTest

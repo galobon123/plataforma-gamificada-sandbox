@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pmd xmlns="http://pmd.sourceforge.net/report/2.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://pmd.sourceforge.net/report/2.0.0 https://pmd.github.io/schema/report_2_0_0.xsd" version="7.10.0" timestamp="2026-10-23T19:38:09.272">
+<suppressedviolation filename="/input/Ledger.java" suppressiontype="//nopmd" msg="Possible God Class (WMC=168, ATFD=98, TCC=28.571%)" usermsg="
+"></suppressedviolation>
+<suppressedviolation filename="/input/Ledger.java" suppressiontype="//nopmd" msg="This class has too many methods, consider refactoring it." usermsg="
+"></suppressedviolation>
+<suppressedviolation filename="/input/Ledger.java" suppressiontype="//nopmd" msg="The class body has more than 100 lines" usermsg="
+"></suppressedviolation>
+<suppressedviolation filename="/input/Report.java" suppressiontype="@suppresswarnings" msg="Possible God Class (WMC=168, ATFD=98, TCC=28.571%)" usermsg=""></suppressedviolation>
+<suppressedviolation filename="/input/Report.java" suppressiontype="@suppresswarnings" msg="This class has too many methods, consider refactoring it." usermsg=""></suppressedviolation>
+<suppressedviolation filename="/input/Report.java" suppressiontype="@suppresswarnings" msg="The class body has more than 100 lines" usermsg=""></suppressedviolation>
+</pmd>

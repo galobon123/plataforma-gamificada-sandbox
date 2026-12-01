@@ -1,0 +1,113 @@
+# EJEMPLO del worker SQL del Sandbox (docs/app_doc/sql-worker-deployment.md). No se usa solo ni lo carga
+# ningun script: es un overlay que se suma al compose del API y se copia/adapta por quien despliega.
+#
+#   docker compose -f .compose/docker-compose.yml -f .compose/docker-compose.sql-worker.example.yml \
+#     --env-file .compose/.env up -d sql-docker-proxy sql-worker
+#
+# Reglas que este ejemplo cumple y que no hay que relajar:
+#   - El API NO tiene docker.sock, DOCKER_HOST ni privileged, y corre con APP_SQL_WORKER_ENABLED=false.
+#   - Solo sql-docker-proxy monta /var/run/docker.sock (:ro no restringe la API: el filtro es el proxy).
+#   - El worker habla con Docker unicamente por el socket unix del proxy (DockerClients no acepta tcp://).
+#   - El worker no publica puertos, no se registra en Eureka y no recibe trafico publico.
+
+services:
+  # Proxy Docker propio del worker SQL. Misma imagen y endurecimiento que docker-proxy-runner de
+  # docker-compose.jenkins.yml; se separa para no ampliar la lista de permitidos de los agentes de Jenkins.
+  # Lista de permitidos = las llamadas de RunnerContainer y SqlContainerExecutor. Lo unico que
+  # docker-proxy-runner no permite es el listado GET /containers/json (cancelacion durable y barrido
+  # de huerfanos SQL lo usan). No hay binds: el contenedor SQL no monta nada del host.
+  sql-docker-proxy:
+    image: wollomatic/socket-proxy:1.13.1@sha256:3935b709275e4ec35d6ed5a5c4a1f0d01ed31eec5e7234efc3357ecd47689002
+    # Mismo uid que el worker, asi alcanza el modo 0600 del socket. SQL_DOCKER_GID es el grupo de /var/run/docker.sock
+    # del host (984 en Docker Engine nativo, 0 en Docker Desktop): stat -c %g /var/run/docker.sock
+    user: "1000:${SQL_DOCKER_GID:?set SQL_DOCKER_GID in .compose/.env (group of /var/run/docker.sock)}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    network_mode: none
+    mem_limit: 64m
+    environment:
+      SP_PROXYSOCKETENDPOINT: /socket/docker.sock
+      SP_PROXYSOCKETENDPOINTFILEMODE: "0600"
+      SP_ALLOW_POST: /v1\.44/containers/(create|[A-Za-z0-9_.-]+/(attach|start|wait|kill))
+      SP_ALLOW_GET: /v1\.44/containers/(json|[A-Za-z0-9_.-]+/(json|logs))
+      SP_ALLOW_DELETE: /v1\.44/containers/[A-Za-z0-9_.-]+
+      SP_WATCHDOGINTERVAL: "60"
+      SP_STOPONWATCHDOG: "true"
+      SP_LOGLEVEL: info
+      SP_LOGJSON: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - sql-runner-socket:/socket
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Mismo artefacto (imagen api/Dockerfile) y mismo datasource que el servicio api, con el worker encendido.
+  # Para publicar la imagen del API se usa el mecanismo autorizado del equipo; aqui se la toma de SANDBOX_API_IMAGE
+  # y, si falta, se construye igual que el servicio api.
+  sql-worker:
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
+    image: ${SANDBOX_API_IMAGE:-tpi-sandbox-api:local}
+    container_name: tpi-sandbox-sql-worker
+    # uid del socket del proxy (0600). La imagen es distroless: el uid numerico alcanza.
+    user: "1000:1000"
+    depends_on:
+      db:
+        condition: service_healthy
+      sql-docker-proxy:
+        condition: service_started
+    environment:
+      - SPRING_PROFILES_ACTIVE=prod
+      # Mismas credenciales de datasource que el API (V50 no da permisos a otro rol).
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/${POSTGRES_DB:-sandbox_db}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-sandbox_user}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .compose/.env}
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - SPRING_KAFKA_SECURITY_PROTOCOL=${SPRING_KAFKA_SECURITY_PROTOCOL:-PLAINTEXT}
+      - SPRING_KAFKA_SASL_MECHANISM=${SPRING_KAFKA_SASL_MECHANISM:-}
+      - SPRING_KAFKA_SASL_JAAS_CONFIG=${SPRING_KAFKA_SASL_JAAS_CONFIG:-}
+      # Las mismas variables obligatorias del perfil prod que usa el servicio api.
+      - APP_URL=${APP_URL:-http://localhost:8092}
+      - OIDC_EXPECTED_REPOSITORY=${OIDC_EXPECTED_REPOSITORY:-unconfigured/unconfigured}
+      - OIDC_EXPECTED_REPOSITORY_ID=${OIDC_EXPECTED_REPOSITORY_ID:-unconfigured}
+      - OIDC_EXPECTED_REPOSITORY_OWNER_ID=${OIDC_EXPECTED_REPOSITORY_OWNER_ID:-unconfigured}
+      - OIDC_EXPECTED_JOB_WORKFLOW_REF=${OIDC_EXPECTED_JOB_WORKFLOW_REF:-unconfigured/unconfigured/.github/workflows/grade.yml@refs/heads/main}
+      - GITHUB_ACTIONS_TOKEN=${GITHUB_ACTIONS_TOKEN:-unconfigured}
+      # SQL: identico al API salvo el worker. La imagen debe ser el MISMO digest que el API.
+      - APP_SQL_ENABLED=true
+      - APP_SQL_WORKER_ENABLED=true
+      - APP_SQL_CONCURRENCY=${APP_SQL_CONCURRENCY:-2}
+      - APP_SQL_IMAGE=${APP_SQL_IMAGE:?set APP_SQL_IMAGE to registry/sandbox-sql-h2@sha256:<digest> (same value as the API)}
+      - APP_SQL_ALLOWED_CLIENTS=${APP_SQL_ALLOWED_CLIENTS:?set APP_SQL_ALLOWED_CLIENTS (same value as the API)}
+      - APP_SQL_CAPACITY=${APP_SQL_CAPACITY:-32}
+      - APP_SQL_MAX_ATTEMPTS=${APP_SQL_MAX_ATTEMPTS:-2}
+      # Unico acceso a Docker: el socket del proxy filtrado.
+      - DOCKER_HOST=unix:///socket/docker.sock
+      # Ya es el default del modo worker (SqlWorkerIsolation); se deja explicito a proposito.
+      - EUREKA_CLIENT_REGISTER_WITH_EUREKA=false
+      - APP_INSTANCE_ID=sandbox-sql-worker
+    # Sin "ports:". Los puertos 8092/8093 (server y management) quedan solo en la red interna.
+    networks:
+      - sandbox-internal
+    volumes:
+      - sql-runner-socket:/socket
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  # tmpfs de uid 1000: un volumen comun es de root y el proxy (uid 1000, rootfs de solo lectura) no podria crear el socket.
+  sql-runner-socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=1000,gid=1000,mode=0700

@@ -1,0 +1,5 @@
+# Everything that ends up inside an image is executed by Linux: a CRLF checkout (core.autocrlf=true on Windows)
+# breaks the entrypoint with "env: 'bash\r': No such file or directory". Keep these files with LF endings.
+*.sh text eol=lf
+Dockerfile text eol=lf
+.dockerignore text eol=lf

@@ -1,0 +1,21 @@
+{
+  "composition_version" : 2,
+  "selected_components" : [ "api", "javascript-frontend" ],
+  "components" : [ {
+    "component_id" : "api",
+    "source_root" : "components/api",
+    "hidden_tests" : [ {
+      "id" : "api",
+      "task" : "test",
+      "path" : "tests/components/api/hidden/ServiceTests.cs"
+    } ]
+  }, {
+    "component_id" : "javascript-frontend",
+    "source_root" : "components/javascript-frontend",
+    "hidden_tests" : [ {
+      "id" : "starter",
+      "task" : "test",
+      "path" : "tests/components/javascript-frontend/tests/hidden/javascript-frontend-starter.test.js"
+    } ]
+  } ]
+}

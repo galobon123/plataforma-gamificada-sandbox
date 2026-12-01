@@ -1,0 +1,3 @@
+---SANDBOX-0123456789abcdef0123456789abcdef-INICIO---
+{"schema":"sandbox.layer1/v3","result":"FINISHED","detail":"Ejecucion completada","toolExitCode":1,"survivingProcesses":0,"resources":{"evalMs":227,"cpuEvalMs":249},"reportsTarGzB64":"","stdoutB64":"","stderrB64":"L3dvcmsvYnVuZGxlL3NvbHV0aW9uLmpzOjMKICAgIHJldHVybiBhICsgOwogICAgICAgICAgICAgICBeCgpTeW50YXhFcnJvcjogVW5leHBlY3RlZCB0b2tlbiAnOycKICAgIGF0IGNoZWNrU3ludGF4IChub2RlOmludGVybmFsL21haW4vY2hlY2tfc3ludGF4Ojc0OjUpCgpOb2RlLmpzIHYyMi4yMy40Cg==","truncated":false}
+---SANDBOX-0123456789abcdef0123456789abcdef-FIN---

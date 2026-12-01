@@ -1,0 +1,21 @@
+{
+  "composition_version" : 2,
+  "selected_components" : [ "api", "ts-console" ],
+  "components" : [ {
+    "component_id" : "api",
+    "source_root" : "components/api",
+    "hidden_tests" : [ {
+      "id" : "students",
+      "task" : "test",
+      "path" : "tests/components/api/src/test/java/ar/edu/utn/hidden/StudentQueryTest.java"
+    } ]
+  }, {
+    "component_id" : "ts-console",
+    "source_root" : "components/ts-console",
+    "hidden_tests" : [ {
+      "id" : "starter",
+      "task" : "test",
+      "path" : "tests/components/ts-console/hidden/ts-console-starter.test.ts"
+    } ]
+  } ]
+}

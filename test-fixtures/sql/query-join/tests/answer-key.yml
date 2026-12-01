@@ -1,0 +1,50 @@
+schema_version: 1
+type: SQL_QUERY
+kind: QUERY
+scoring_mode: PROPORTIONAL
+schema: |
+  CREATE TABLE department (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    name NVARCHAR(50) NOT NULL
+  );
+  CREATE TABLE employee (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    name NVARCHAR(60) NOT NULL,
+    salary DECIMAL(10,2),
+    department_id INT,
+    FOREIGN KEY (department_id) REFERENCES department(id)
+  );
+datasets:
+  - id: visible
+    seed: |
+      INSERT INTO department (name) VALUES ('IT'), ('HR'), ('Sales');
+      INSERT INTO employee (name, salary, department_id) VALUES
+        ('Ana', 1500.00, 1),
+        ('Bruno', 1100.00, 1),
+        ('Carla', 2300.50, 2),
+        ('Diego', 1200.00, 3),
+        ('Elena', 1800.00, 3);
+  - id: hidden-1
+    seed: |
+      INSERT INTO department (name) VALUES ('Ops'), ('Legal');
+      INSERT INTO employee (name, salary, department_id) VALUES
+        ('Fede', 1200.01, 1),
+        ('Gala', 1200.00, 1),
+        ('Hugo', NULL, 2),
+        ('Ines', 3000.00, NULL),
+        ('Juan', 1250.00, 2),
+        ('Juan', 1250.00, 2);
+  - id: hidden-2
+    seed: |
+      INSERT INTO department (name) VALUES ('Research');
+      INSERT INTO employee (name, salary, department_id) VALUES ('Kira', 9999.99, 1);
+reference: |
+  SELECT e.name AS employee, d.name AS department
+  FROM employee e
+  INNER JOIN department d ON d.id = e.department_id
+  WHERE e.salary > 1200
+  ORDER BY e.salary DESC, e.name
+compare:
+  ordered: true
+  column_names: MATCH
+  numeric_tolerance: 0

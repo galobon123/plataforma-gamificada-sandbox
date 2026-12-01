@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="7" failures="1" errors="0" time="0.019291457">
+    <testsuite name="generated.test.js" timestamp="2026-10-24T08:44:57.035Z" hostname="7f3777b622fd" tests="6" failures="1" errors="0" skipped="1" time="0.018812082">
+        <testcase classname="generated.test.js" name="math &gt; adds" time="0.001189519">
+        </testcase>
+        <testcase classname="generated.test.js" name="math &gt; breaks on purpose" time="0.012938935">
+            <failure message="expected 3 to be 4 // Object.is equality" type="AssertionError">
+AssertionError: expected 3 to be 4 // Object.is equality
+
+- Expected
++ Received
+
+- 4
++ 3
+
+ ❯ generated.test.js:4:53
+            </failure>
+        </testcase>
+        <testcase classname="generated.test.js" name="math &gt; nested &gt; divides" time="0.000445487">
+        </testcase>
+        <testcase classname="generated.test.js" name="math &gt; nested &gt; is skipped" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="generated.test.js" name="math &gt; throws" time="0.001858662">
+        </testcase>
+        <testcase classname="generated.test.js" name="top level test" time="0.000515166">
+        </testcase>
+    </testsuite>
+    <testsuite name="tests/other.spec.js" timestamp="2026-10-24T08:44:57.042Z" hostname="7f3777b622fd" tests="1" failures="0" errors="0" skipped="0" time="0.000479375">
+        <testcase classname="tests/other.spec.js" name="other file &gt; works" time="0.000343684">
+        </testcase>
+    </testsuite>
+</testsuites>

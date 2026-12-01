@@ -1,0 +1,42 @@
+schema_version: 1
+type: SQL_QUERY
+kind: DML
+scoring_mode: ALL_OR_NOTHING
+schema: |
+  CREATE TABLE department (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    name NVARCHAR(50) NOT NULL
+  );
+  CREATE TABLE employee (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    name NVARCHAR(60) NOT NULL,
+    salary DECIMAL(10,2),
+    department_id INT,
+    FOREIGN KEY (department_id) REFERENCES department(id)
+  );
+datasets:
+  - id: visible
+    seed: |
+      INSERT INTO department (name) VALUES ('IT'), ('HR');
+      INSERT INTO employee (name, salary, department_id) VALUES
+        ('Ana', 1000.00, 1),
+        ('Bruno', 2000.00, 1),
+        ('Carla', 1500.00, 2);
+  - id: hidden-1
+    seed: |
+      INSERT INTO department (name) VALUES ('Ops'), ('IT'), ('Legal');
+      INSERT INTO employee (name, salary, department_id) VALUES
+        ('Dora', 999.99, 2),
+        ('Eli', NULL, 2),
+        ('Fran', 1234.56, 1),
+        ('Gus', 800.00, NULL);
+reference: |
+  UPDATE employee
+  SET salary = salary * 1.10
+  WHERE department_id = (SELECT id FROM department WHERE name = 'IT')
+verify_query: |
+  SELECT id, name, salary, department_id FROM employee ORDER BY id
+compare:
+  ordered: true
+  column_names: IGNORE
+  numeric_tolerance: 0.01

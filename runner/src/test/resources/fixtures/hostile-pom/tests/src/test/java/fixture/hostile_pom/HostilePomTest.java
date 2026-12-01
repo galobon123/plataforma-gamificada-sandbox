@@ -1,0 +1,11 @@
+package fixture.hostile_pom;
+
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+public class HostilePomTest {
+    @Test
+    void testDummy() {
+        assertTrue(new Dummy().isSafe());
+    }
+}

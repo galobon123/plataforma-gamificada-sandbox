@@ -1,0 +1,3 @@
+target/
+# Fixtures are source-only data: a compiled copy would be picked up as a real test
+src/test/resources/fixtures/**/*.class

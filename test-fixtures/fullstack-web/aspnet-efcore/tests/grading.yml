@@ -1,0 +1,14 @@
+# Fixture only: the dotnet_web kind needs the runner profile registered with a published image digest.
+schemaVersion: 1
+profile: dotnet10-mstest
+limits:
+  timeoutSec: 60
+  memoryMb: 512
+suites:
+  - id: api
+    name: Api
+    points: 100
+    visibility: score
+    select:
+      classes: [Exercise.Hidden.ServiceTests]
+    scoring: proportional

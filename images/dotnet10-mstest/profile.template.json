@@ -1,0 +1,57 @@
+{
+    "id":  "dotnet10-mstest",
+    "display_name":  ".NET 10 + MSTest",
+    "active":  false,
+    "cpus":  1,
+    "pids":  128,
+    "min_timeout_sec":  20,
+    "min_memory_mb":  256,
+    "default_timeout_sec":  60,
+    "default_memory_mb":  512,
+    "max_timeout_sec":  60,
+    "max_memory_mb":  1024,
+    "timeout_options_sec":  [
+                                30,
+                                60
+                            ],
+    "memory_options_mb":  [
+                              512,
+                              1024
+                          ],
+    "tool_version":  "10.0.401/MSTest4.0.2",
+    "card_types":  [
+                       {
+                           "label":  "Whole class",
+                           "selectors":  [
+                                             {
+                                                 "field":  "classes",
+                                                 "label":  "Type",
+                                                 "min":  1,
+                                                 "format":  "dotnet-type-name",
+                                                 "max":  1
+                                             }
+                                         ],
+                           "id":  "class"
+                       },
+                       {
+                           "label":  "Specific methods",
+                           "selectors":  [
+                                             {
+                                                 "field":  "classes",
+                                                 "label":  "Type",
+                                                 "min":  1,
+                                                 "format":  "dotnet-type-name",
+                                                 "max":  1
+                                             },
+                                             {
+                                                 "field":  "methods",
+                                                 "label":  "Methods",
+                                                 "min":  1,
+                                                 "format":  "dotnet-method-name",
+                                                 "max":  100
+                                             }
+                                         ],
+                           "id":  "methods"
+                       }
+                   ]
+}

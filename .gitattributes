@@ -1,0 +1,20 @@
+# The shared JSON fixtures are compared byte for byte by tests, so they keep LF on every checkout.
+*.json text eol=lf
+*.sh text eol=lf
+
+# mvnw reads wrapperUrl from the .properties with `read`: a CRLF checkout leaves a \r in the URL
+# and curl rejects it (issue #254). mvnw.cmd runs under cmd.exe, so it keeps CRLF.
+mvnw text eol=lf
+.mvn/wrapper/maven-wrapper.properties text eol=lf
+*.cmd text eol=crlf
+
+
+# The form golden is diffed byte for byte against the front copy (HU-8.3-T11), so it keeps LF too.
+api/src/test/resources/grading/*.yml text eol=lf
+
+# The captured outputs of the Vitest image are read byte for byte by tests, so they keep LF.
+grader-agent/src/test/resources/vitest/* text eol=lf
+
+# The vendored authz-starter repository is checksummed by Maven (checksumPolicy=fail): a CRLF checkout
+# changes the sha1 of the .pom and maven-metadata.xml, so everything under .mvn/tpi-libs stays byte for byte.
+.mvn/tpi-libs/** -text

@@ -1,0 +1,21 @@
+{
+  "composition_version" : 2,
+  "selected_components" : [ "api", "javascript-backend" ],
+  "components" : [ {
+    "component_id" : "api",
+    "source_root" : "components/api",
+    "hidden_tests" : [ {
+      "id" : "products",
+      "task" : "test",
+      "path" : "tests/components/api/src/test/java/ar/edu/utn/hidden/ProductApiTest.java"
+    } ]
+  }, {
+    "component_id" : "javascript-backend",
+    "source_root" : "components/javascript-backend",
+    "hidden_tests" : [ {
+      "id" : "starter",
+      "task" : "test",
+      "path" : "tests/components/javascript-backend/hidden/javascript-backend-starter.test.js"
+    } ]
+  } ]
+}

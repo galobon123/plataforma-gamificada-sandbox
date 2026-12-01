@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pmd xmlns="http://pmd.sourceforge.net/report/2.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://pmd.sourceforge.net/report/2.0.0 https://pmd.github.io/schema/report_2_0_0.xsd" version="7.10.0" timestamp="2026-10-23T19:37:52.272">
+<file name="/input/Report.java">
+<violation beginline="6" endline="6" begincolumn="8" endcolumn="13" rule="GodClass" ruleset="Design" package="app" class="Report" externalInfoUrl="https://docs.pmd-code.org/pmd-doc-7.10.0/pmd_rules_java_design.html#godclass" priority="3">
+Possible God Class (WMC=168, ATFD=98, TCC=28.571%)
+</violation>
+<violation beginline="6" endline="6" begincolumn="8" endcolumn="13" rule="ExcessiveClassLength" ruleset="OverloadedClasses" package="app" class="Report" priority="3">
+The class body has more than 100 lines
+</violation>
+<violation beginline="6" endline="152" begincolumn="21" endcolumn="2" rule="TooManyMethods" ruleset="Design" package="app" class="Report" externalInfoUrl="https://docs.pmd-code.org/pmd-doc-7.10.0/pmd_rules_java_design.html#toomanymethods" priority="3">
+This class has too many methods, consider refactoring it.
+</violation>
+</file>
+</pmd>

@@ -1,0 +1,15 @@
+-- HU-1.1-T4 (revisión del PR #213): idempotencia por (attempt_id, source_sha)
+-- apoyada en la base y no solo en el advisory lock.
+--
+-- El lock del par (acquireSourcePairLock) serializa el check-then-act dentro de
+-- una transacción, pero no es una garantía de unicidad: si el lock fallara, se
+-- tomara con otra clave o alguien insertara fuera del flujo, podrían colarse dos
+-- filas. Este índice único es la red de seguridad y, además, da el plan de
+-- acceso al lookup findExecutionIdByAttemptIdAndSourceSha (hoy seq scan).
+--
+-- ORDEN DE MIGRACIÓN: V15 es de #210 y V16 está reservado para #212. Si #212
+-- (V16) todavía no está en develop al momento de este merge, tiene que entrar
+-- ANTES que V17: Flyway corre con outOfOrder=false (default) y una V16 aplicada
+-- después de V17 rompe el arranque de cualquier entorno que ya haya aplicado
+-- V17. Si el orden de merge cambia, renumerar este archivo al próximo libre.
+CREATE UNIQUE INDEX uq_grading_job_source_pair ON grading_job (attempt_id, source_sha);

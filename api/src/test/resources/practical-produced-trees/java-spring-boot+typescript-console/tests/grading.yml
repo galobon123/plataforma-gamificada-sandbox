@@ -1,0 +1,20 @@
+schemaVersion: 1
+profile: java21-spring
+suites:
+  - id: students
+    name: Students
+    points: 100
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [ar.edu.utn.hidden.StudentQueryTest]
+  - id: ts-console-starter
+    name: "ts-console starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: ["hidden/ts-console-starter.test.ts"]
+suite_to_component:
+  students: api
+  ts-console-starter: ts-console

@@ -1,0 +1,83 @@
+# Overlay sobre docker-compose.yml: api sale a la plataforma
+# compartida por el mesh de Tailscale (Eureka, Gateway, Kafka), mientras
+# db queda 100% local, como ya probamos que
+# funciona. api/db comparten el netns del sidecar de
+# Tailscale (network_mode: service:mesh es exclusivo: no se puede combinar
+# con una red bridge), así que se hablan entre sí por localhost. kafka y
+# zookeeper de docker-compose.yml no se usan en este modo: no los incluyas
+# en el "docker compose up".
+services:
+  mesh:
+    image: tailscale/tailscale:v1.102.3
+    container_name: sandbox-service-mesh
+    hostname: sandbox-service
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY in .compose/.env}
+      TS_HOSTNAME: sandbox-service
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"
+    volumes:
+      - mesh-state:/var/lib/tailscale
+      - /dev/net/tun:/dev/net/tun
+    cap_add: [NET_ADMIN, NET_RAW]
+    dns: [100.100.100.100]
+    # api shares this netns and cannot carry extra_hosts itself (Jenkins via host bridge IP).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "tailscale status --json | grep -q '\"BackendState\": \"Running\"'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 20s
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  db:
+    network_mode: service:mesh
+    networks: !reset null
+    ports: !reset []
+    depends_on:
+      mesh: {condition: service_healthy}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    network_mode: service:mesh
+    networks: !reset null
+    ports: !reset []
+    extra_hosts: !reset []
+    depends_on:
+      mesh: {condition: service_healthy}
+      db: {condition: service_healthy}
+    environment:
+      - SPRING_PROFILES_ACTIVE=prod
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/${POSTGRES_DB:-sandbox_db}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-sandbox_user}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .compose/.env}
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=tpi-plataforma.example-tailnet.ts.net:9092
+      - SPRING_KAFKA_SECURITY_PROTOCOL=${SPRING_KAFKA_SECURITY_PROTOCOL:-PLAINTEXT}
+      - EUREKA_ENABLED=true
+      - EUREKA_URL=http://tpi-plataforma.example-tailnet.ts.net:8761/eureka/
+      - GATEWAY_URL=http://tpi-plataforma.example-tailnet.ts.net:8080
+      - JWKS_URL=http://tpi-plataforma.example-tailnet.ts.net:8080/.well-known/jwks.json
+      - EUREKA_INSTANCE_PREFER_IP_ADDRESS=true
+      - APP_CLIENT_ID=sandbox-service
+      - APP_CLIENT_SECRET=${APP_CLIENT_SECRET:-}
+      - APP_INSTANCE_ID=sandbox-service:8092
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  mesh-state: {}
+

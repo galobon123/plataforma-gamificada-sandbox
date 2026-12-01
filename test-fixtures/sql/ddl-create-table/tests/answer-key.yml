@@ -1,0 +1,31 @@
+schema_version: 1
+type: SQL_QUERY
+kind: DDL
+scoring_mode: ALL_OR_NOTHING
+schema: |
+  CREATE TABLE department (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    name NVARCHAR(50) NOT NULL
+  );
+datasets:
+  - id: visible
+    seed: |
+      INSERT INTO department (name) VALUES ('IT'), ('HR');
+reference: |
+  CREATE TABLE project (
+    id INT IDENTITY(1,1) PRIMARY KEY,
+    name NVARCHAR(100) NOT NULL,
+    budget DECIMAL(12,2) DEFAULT 0,
+    start_date DATE,
+    department_id INT,
+    FOREIGN KEY (department_id) REFERENCES department(id)
+  )
+verify_query: |
+  SELECT UPPER(COLUMN_NAME) AS column_name, DATA_TYPE AS data_type, IS_NULLABLE AS is_nullable
+  FROM INFORMATION_SCHEMA.COLUMNS
+  WHERE UPPER(TABLE_NAME) = 'PROJECT'
+  ORDER BY ORDINAL_POSITION
+compare:
+  ordered: true
+  column_names: MATCH
+  numeric_tolerance: 0

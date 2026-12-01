@@ -1,0 +1,20 @@
+schemaVersion: 1
+profile: java21-spring
+suites:
+  - id: students
+    name: Students
+    points: 100
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [ar.edu.utn.hidden.StudentQueryTest]
+  - id: web-starter
+    name: "web starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: ["tests/hidden/web-starter.test.js"]
+suite_to_component:
+  students: api
+  web-starter: web

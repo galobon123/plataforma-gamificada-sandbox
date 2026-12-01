@@ -1,0 +1,7 @@
+{
+  "profile_id" : "dotnet10-mstest",
+  "component_stacks" : {
+    "api" : "aspnet-core-efcore-sqlite",
+    "java-backend" : "spring-boot-jpa-h2"
+  }
+}

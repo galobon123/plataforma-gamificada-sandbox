@@ -1,0 +1,12 @@
+**
+!pom.xml
+!messaging-common/pom.xml
+!api/pom.xml
+!runner/pom.xml
+!grader-agent/pom.xml
+!sql-contract/**
+!sql-runner/**
+!images/common/supervisor.sh
+**/target
+.env
+**/.env

@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.plataforma-gamificada.frc.utn.edu.ar/sandbox/execution-completed.v1.json",
+  "title": "ExecutionCompletedPlatformEnvelope",
+  "description": "Sobre de plataforma con seis campos base y organization_id opcional, publicado por ms-sandbox en el topic Kafka sandbox.events cuando una ejecución alcanza un estado terminal (HU-10 / T-10-01 y T-10-08, superseded por el issue #122; CA1, CA2). Las claves van en snake_case (SkillHub contratos-kafka v8, issue 273). La fila interna de outbox sigue almacenando el evento en formato CloudEvents 1.0 (camelCase); este esquema describe el mensaje efectivamente enviado a Kafka.",
+  "type": "object",
+  "required": [
+    "event_id",
+    "event_type",
+    "event_version",
+    "timestamp",
+    "producer",
+    "payload"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "description": "Identificador del evento origen (UUID v4). Coincide con el id almacenado en la fila de outbox, de modo que un reintento de publicación de la misma fila conserva el mismo event_id."
+    },
+    "event_type": {
+      "type": "string",
+      "const": "EXECUTION_COMPLETED",
+      "description": "Tipo canónico del evento de plataforma."
+    },
+    "event_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Versión del esquema del sobre."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Marca temporal UTC (ISO-8601 / RFC 3339, sufijo Z) del momento de generación del evento."
+    },
+    "producer": {
+      "type": "string",
+      "description": "Identificador del servicio productor (app.kafka.producer-id).",
+      "examples": ["tema-06-sandbox-service"]
+    },
+    "organization_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Organización persistida de la ejecución; ausente solo en mensajes legacy sin contexto."
+    },
+    "payload": {
+      "type": "object",
+      "description": "Payload de negocio del evento. Transporta estado y metadatos básicos de correlación; no incluye salida cruda ni reportes pesados (CA2). Permite extensión hacia adelante en revisiones menores.",
+      "required": [
+        "execution_id",
+        "idempotency_key",
+        "student_id",
+        "course_id",
+        "status"
+      ],
+      "properties": {
+        "execution_id": {
+          "type": "string",
+          "description": "Identificador único de la ejecución en ms-sandbox (coincide con la clave del mensaje en Kafka, CA1)."
+        },
+        "idempotency_key": {
+          "type": "string",
+          "description": "Clave de idempotencia del envío original (header Idempotency-Key)."
+        },
+        "student_id": {
+          "type": "string",
+          "description": "Identificador único del alumno dueño de la entrega."
+        },
+        "course_id": {
+          "type": "string",
+          "description": "Identificador único del curso asociado a la entrega."
+        },
+        "organization_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Organización persistida de la ejecución; ausente solo en mensajes legacy sin contexto."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "COMPLETED",
+            "TIMEOUT",
+            "MEMORY_LIMIT",
+            "INTERNAL_ERROR"
+          ],
+          "description": "Estado terminal alcanzado por la ejecución."
+        },
+        "profile_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "description": "Perfil de ejecución solicitado (informativo, no normativo; los valores provienen del catálogo dinámico de perfiles, validado por CHECK id ~ '^[a-z0-9][a-z0-9-]*$' en V21)."
+        },
+        "finished_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal UTC (ISO-8601) en que la ejecución concluyó."
+        },
+        "attempt_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Intento de G05 al que corresponde la corrección. Solo en el camino repo + sha (HU-7.1-T2); viaja junto con sha."
+        },
+        "sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "Commit corregido del código del alumno (no el de los tests): 40 hexadecimales en minúscula. Solo en el camino repo + sha; viaja junto con attempt_id."
+        },
+        "score": {
+          "type": "object",
+          "description": "Puntaje de los tests del Sandbox. Solo en el camino repo + sha, y puede faltar aunque vengan attempt_id y sha: una falla de infraestructura no tiene puntaje (nunca es nota cero). Es la nota de los tests, no necesariamente la final. Hasta 2 decimales; earned nunca supera max.",
+          "required": [
+            "earned",
+            "max"
+          ],
+          "properties": {
+            "earned": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Puntos obtenidos, entre 0 y max."
+            },
+            "max": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Puntos posibles."
+            }
+          }
+        },
+        "runner_image_digest": {
+          "type": "string",
+          "pattern": "^.+@sha256:[0-9a-f]{64}$",
+          "description": "Imagen del runner utilizada para ejecutar la corrección, pineada por digest sha256 (Issue #396). Permite trazabilidad histórica del entorno de ejecución exacto."
+        },
+        "tool_version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Versión de la herramienta (imagen del runner) con la que se corrigió, congelada al aceptar la evaluación (HU-12.3-T2, D66). Opcional y aditivo, sin cambio de event_version: ausente en corridas aceptadas antes de registrarse. Complementa a runner_image_digest; el evento nunca lleva los límites ni otros datos internos del catálogo."
+        },
+        "executor_kind": {
+          "type": "string",
+          "enum": [
+            "GITHUB_ACTIONS",
+            "JENKINS",
+            "LOCAL_DOCKER"
+          ],
+          "description": "Tipo de ejecutor de CI/CD que procesó el job (Issue #396)."
+        },
+        "failure_cause": {
+          "type": "string",
+          "description": "Causa específica de la falla técnica cuando status es INTERNAL_ERROR (HU-12.1-T2). Ausente en ejecuciones no fallidas."
+        },
+        "run_number": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Corrida que cerró: 0 la original, N la N-ésima re-corrida. Una re-corrida lleva el mismo execution_id y un run_number mayor; el consumidor deduplica por execution_id + run_number (HU-12.2-T3, D57)."
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "GRADED",
+            "NOT_APPLICABLE",
+            "ERROR"
+          ],
+          "description": "Desenlace de la evaluación (HU-12.2-T3, D51): GRADED cuando hay puntaje, ERROR cuando status es INTERNAL_ERROR. Ausente cuando la corrida no tiene puntaje y no falló (por ejemplo, el camino files[]). NOT_APPLICABLE está reservado y el Sandbox todavía no lo emite."
+        }
+      },
+      "dependentRequired": {
+        "attempt_id": [
+          "sha"
+        ],
+        "sha": [
+          "attempt_id"
+        ],
+        "score": [
+          "attempt_id",
+          "sha"
+        ]
+      }
+    }
+  }
+}

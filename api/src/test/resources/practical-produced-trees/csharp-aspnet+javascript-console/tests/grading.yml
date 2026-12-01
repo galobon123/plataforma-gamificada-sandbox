@@ -1,0 +1,20 @@
+schemaVersion: 1
+profile: dotnet10-mstest
+suites:
+  - id: students
+    name: Students
+    points: 100
+    visibility: score
+    scoring: proportional
+    select:
+      classes: [Exercise.Hidden.StudentQueryTests]
+  - id: js-console-starter
+    name: "js-console starter"
+    points: 1
+    visibility: score
+    scoring: proportional
+    select:
+      classes: ["hidden/js-console-starter.test.js"]
+suite_to_component:
+  students: api
+  js-console-starter: js-console

@@ -1,0 +1,182 @@
+# Jenkins controller for the Sandbox grader (HU-5.6-T12). Independent project:
+#   docker compose -f .compose/docker-compose.jenkins.yml --env-file .compose/jenkins/.env up -d --build
+# Configuration and the `grade` job are code (JCasC + Job DSL) in the private
+# platform repo, mounted read-only. See .compose/jenkins/.env.example.
+name: sandbox-jenkins
+
+services:
+  jenkins:
+    build: jenkins/controller
+    image: sandbox-jenkins-controller:local
+    user: "1000"
+    environment:
+      JAVA_OPTS: -Djenkins.install.runSetupWizard=false -Xmx512m
+      CASC_JENKINS_CONFIG: /var/jenkins_home/casc
+      # Required: the agent accepts only https (http only for loopback) and the
+      # base must carry the public API path, so there is no usable default.
+      GRADER_API_BASE_URL: ${GRADER_API_BASE_URL:?set GRADER_API_BASE_URL in .compose/jenkins/.env (https URL ending in /api/sandbox/public)}
+      RUNNER_IMAGE: ${RUNNER_IMAGE:-ghcr.io/lautarogperez/ms-sandbox-java21-runner@sha256:5accafed554b9e1dc3a8e88c3fdc935a2d3c3dbad90fdefdf494950571cccc65}
+      # HU-5.7-T3: read by the docker cloud / `grader` template in JCasC (private repo).
+      GRADER_WORK_DIR: ${GRADER_WORK_DIR:?set GRADER_WORK_DIR in .compose/jenkins/.env (absolute dir, owner uid 1000, mode 0700)}
+      GRADER_AGENT_IMAGE_REF: ${AGENT_IMAGE:-sandbox-jenkins-agent:local}
+      GRADER_AGENT_CAP: ${GRADER_AGENT_CAP:-2}
+      # Compose prefixes volume names with the project: the template mounts this one.
+      RUNNER_SOCKET_VOLUME: ${RUNNER_SOCKET_VOLUME:-sandbox-jenkins_runner-socket}
+    # 127.0.0.1 keeps Jenkins off the network, but the api cannot reach it there
+    # through host.docker.internal (host-gateway is the bridge gateway, not
+    # loopback). When the api must reach Jenkins, set JENKINS_PUBLISH_ADDR to the
+    # bridge gateway (e.g. 172.17.0.1, see `docker network inspect bridge`).
+    ports:
+      - "${JENKINS_PUBLISH_ADDR:-127.0.0.1}:${JENKINS_HTTP_PORT:-8081}:8080"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - ${PIPELINE_REPO_DIR:-../../tpi-grading-pipeline}/jenkins/casc:/var/jenkins_home/casc:ro
+    secrets:
+      - admin-password
+      - dispatcher-password
+      - platform-repo-deploy-key
+    # HU-5.7-T2: only the Jenkins networks. Never sandbox-public/-internal, the network
+    # namespace of `mesh` or host networking. Checks: scripts/verify-isolation.sh
+    networks:
+      - sandbox-jenkins-net
+      - sandbox-jenkins-ctl
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/login"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # HU-5.7-T1: filtered Docker API for the ephemeral grader agents. Unix socket only
+  # (the agent's DOCKER_HOST accepts nothing else). Allows exactly the container
+  # calls RunnerContainer makes, with binds only under GRADER_WORK_DIR. Known limit: the
+  # rest of the create body (Privileged, CapAdd, NetworkMode, Devices, image) is not
+  # inspected. Checks: .compose/jenkins/scripts/verify-docker-proxy.sh
+  docker-proxy-runner:
+    image: wollomatic/socket-proxy:1.13.1@sha256:3935b709275e4ec35d6ed5a5c4a1f0d01ed31eec5e7234efc3357ecd47689002
+    # Same uid as the agents, so mode 0600 on the socket is enough. DOCKER_GID is the group
+    # of /var/run/docker.sock on the host (984 on Engine native, 0 on Docker Desktop).
+    user: "1000:${DOCKER_GID:?set DOCKER_GID in .compose/jenkins/.env (group of /var/run/docker.sock)}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    network_mode: none
+    mem_limit: 64m
+    environment:
+      SP_PROXYSOCKETENDPOINT: /socket/docker.sock
+      SP_PROXYSOCKETENDPOINTFILEMODE: "0600"
+      SP_ALLOW_POST: /v1\.44/containers/(create|[A-Za-z0-9_.-]+/(attach|start|wait|kill))
+      SP_ALLOW_GET: /v1\.44/containers/[A-Za-z0-9_.-]+/(json|logs)
+      SP_ALLOW_DELETE: /v1\.44/containers/[A-Za-z0-9_.-]+
+      SP_ALLOWBINDMOUNTFROM: ${GRADER_WORK_DIR:?set GRADER_WORK_DIR in .compose/jenkins/.env (absolute dir, owner uid 1000, mode 0700)}
+      SP_WATCHDOGINTERVAL: "60"
+      SP_STOPONWATCHDOG: "true"
+      SP_LOGLEVEL: info
+      SP_LOGJSON: "true"
+    volumes:
+      # :ro does not restrict the API; the proxy is the filter.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - runner-socket:/socket
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # HU-5.7-T3: filtered Docker API for the Jenkins docker-plugin (creates and destroys the
+  # ephemeral agents). TCP because the plugin needs it, but only on sandbox-jenkins-ctl
+  # (internal, shared with the controller): the agents are not on that network. Same image and
+  # hardening as docker-proxy-runner. Allow-list = exactly what the plugin calls (documented in
+  # odd/tasks/hu-5-7-t3-ephemeral-agents.md); no images/create (PULL_NEVER), no exec, no _ping.
+  # Checks: .compose/jenkins/scripts/verify-ephemeral-agents.sh
+  docker-proxy-agents:
+    image: wollomatic/socket-proxy:1.13.1@sha256:3935b709275e4ec35d6ed5a5c4a1f0d01ed31eec5e7234efc3357ecd47689002
+    user: "1000:${DOCKER_GID:?set DOCKER_GID in .compose/jenkins/.env (group of /var/run/docker.sock)}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      - sandbox-jenkins-ctl
+    mem_limit: 64m
+    environment:
+      SP_LISTENIP: "0.0.0.0"
+      SP_PROXYPORT: "2375"
+      SP_ALLOWFROM: jenkins
+      # The docker-plugin (docker-java) sends unversioned paths. GET containers/json is the plugin's
+      # own cap counting and orphan watchdog (filtered by its JenkinsId label); images/{ref}/json is
+      # its existence check even with PULL_NEVER.
+      SP_ALLOW_GET: /(containers/json|containers/[A-Za-z0-9_.-]+/json|images/[A-Za-z0-9_.:/@-]+/json)
+      SP_ALLOW_POST: /containers/(create|[A-Za-z0-9_.-]+/(start|stop))
+      SP_ALLOW_DELETE: /containers/[A-Za-z0-9_.-]+
+      SP_ALLOWBINDMOUNTFROM: ${GRADER_WORK_DIR:?set GRADER_WORK_DIR in .compose/jenkins/.env (absolute dir, owner uid 1000, mode 0700)}
+      SP_WATCHDOGINTERVAL: "60"
+      SP_STOPONWATCHDOG: "true"
+      SP_LOGLEVEL: info
+      SP_LOGJSON: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # HU-5.7-T3: builds the agent image on the host: `compose --profile build build agent-image`.
+  # GRADER_AGENT_IMAGE is required and digest-pinned (the Dockerfile fails otherwise); it is not
+  # `:?` here so that the other commands on this file do not need it.
+  agent-image:
+    profiles: [build]
+    image: ${AGENT_IMAGE:-sandbox-jenkins-agent:local}
+    build:
+      context: jenkins/agent
+      args:
+        GRADER_AGENT_IMAGE: ${GRADER_AGENT_IMAGE:-}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# HU-5.7-T2. Fixed names so the host firewall script and verify-isolation.sh find them.
+networks:
+  # Controller and ephemeral agents (T3) and nothing else. Host rules for it:
+  # scripts/apply-host-firewall.sh (not applied by compose).
+  sandbox-jenkins-net:
+    name: sandbox-jenkins-net
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${JENKINS_NET_SUBNET:-172.30.40.0/24}
+  # Controller <-> docker-proxy-agents (T3). No route out of the host.
+  sandbox-jenkins-ctl:
+    name: sandbox-jenkins-ctl
+    internal: true
+
+secrets:
+  admin-password:
+    file: jenkins/secrets/admin-password
+  dispatcher-password:
+    file: jenkins/secrets/dispatcher-password
+  platform-repo-deploy-key:
+    file: jenkins/secrets/platform-repo-deploy-key
+
+volumes:
+  jenkins_home:
+  # tmpfs owned by uid 1000: a plain named volume is root-owned and the proxy (uid 1000,
+  # read-only rootfs) could not create its socket; the agents (T3) mount it with the same uid.
+  runner-socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=1000,gid=1000,mode=0700
